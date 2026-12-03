@@ -97,19 +97,19 @@ public class DocActivity extends BaseActivity {
             modeButtons = new Button[spec.length];
             for (int i = 0; i < spec.length; i++) {
                 final String m = spec[i][0];
-                Button b = Ui.outlineButton(this, spec[i][1]);
-                b.setTextSize(13);
-                b.setTag(m);
-                b.setOnClickListener(v -> {
+                Button mb = Ui.outlineButton(this, spec[i][1]);
+                mb.setTextSize(13);
+                mb.setTag(m);
+                mb.setOnClickListener(v -> {
                     if (walkin() && !FULL.equals(m)) {
                         Ui.toast(this, "Walk-in customer pays in full. Select the customer's name for partial or credit.");
                         return;
                     }
                     setMode(m);
                 });
-                modeButtons[i] = b;
+                modeButtons[i] = mb;
                 if (i > 0) modes.addView(Ui.gap(this, 6));
-                modes.addView(b, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+                modes.addView(mb, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
             }
             totals.addView(modes, Ui.lp(this, 4));
         }
