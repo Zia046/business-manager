@@ -5,6 +5,7 @@ import android.os.Bundle;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.TextWatcher;
+import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.EditText;
@@ -30,7 +31,12 @@ public class DocActivity extends BaseActivity {
     private LinearLayout linesBox;
     private EditText discount, cash, note;
     private TextView totalView, balanceView;
-    private boolean cashTouched, filling;
+    private boolean filling;
+    // sale payment, the same three ways as on the computer: Full Payment, Partial Payment, Credit
+    static final String FULL = "full", PARTIAL = "partial", CREDIT = "credit";
+    private String mode = CREDIT;
+    private Button[] modeButtons;
+    private TextView statusChip;
 
     static String title(String kind) {
         switch (kind) {
@@ -84,18 +90,47 @@ public class DocActivity extends BaseActivity {
         totalView.setTextColor(Ui.NAVY);
         String cashLabel = "sale".equals(kind) ? "Paid now" : "purchase".equals(kind) ? "Paid to supplier"
                 : "sale_return".equals(kind) ? "Cash refunded" : "Cash received back";
+        if ("sale".equals(kind)) {
+            totals.addView(Ui.text(this, "Payment", 13, Ui.MUTED, true), Ui.lp(this, 8));
+            LinearLayout modes = Ui.row(this);
+            String[][] spec = {{FULL, "Full Payment"}, {PARTIAL, "Partial"}, {CREDIT, "Credit"}};
+            modeButtons = new Button[spec.length];
+            for (int i = 0; i < spec.length; i++) {
+                final String m = spec[i][0];
+                Button b = Ui.outlineButton(this, spec[i][1]);
+                b.setTextSize(13);
+                b.setTag(m);
+                b.setOnClickListener(v -> {
+                    if (walkin() && !FULL.equals(m)) {
+                        Ui.toast(this, "Walk-in customer pays in full. Select the customer's name for partial or credit.");
+                        return;
+                    }
+                    setMode(m);
+                });
+                modeButtons[i] = b;
+                if (i > 0) modes.addView(Ui.gap(this, 6));
+                modes.addView(b, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            }
+            totals.addView(modes, Ui.lp(this, 4));
+        }
         cash = Pick.money(this, totals, cashLabel);
         cash.addTextChangedListener(new TextWatcher() {
             public void beforeTextChanged(CharSequence s, int a, int c, int d) {}
             public void onTextChanged(CharSequence s, int a, int c, int d) {}
             public void afterTextChanged(Editable s) {
                 if (filling) return;                     // our own fill-in: no second round (that looped for ever)
-                cashTouched = true;
                 showTotals();
             }
         });
-        balanceView = Ui.text(this, "", 13, Ui.MUTED, false);
+        balanceView = Ui.text(this, "", 14, Ui.TEXT, true);
         totals.addView(balanceView, Ui.lp(this, 4));
+        if ("sale".equals(kind)) {
+            LinearLayout chipRow = Ui.row(this);
+            statusChip = Ui.chip(this, "", Ui.RED);
+            chipRow.addView(statusChip);
+            totals.addView(chipRow, Ui.lp(this, 6));
+            setMode(walkin() ? FULL : CREDIT);   // a sale is never Paid unless the money is entered
+        }
         note = Pick.field(this, totals, "Note", InputType.TYPE_CLASS_TEXT);
         page.addView(totals, Ui.lp(this, 12));
 
@@ -123,7 +158,34 @@ public class DocActivity extends BaseActivity {
         String who = customerSide ? "Customer" : "Supplier";
         partyButton.setText(row == null ? "Select " + who.toLowerCase() + " ▸"
                 : who + ": " + Json.txt(row.get("name")) + "   (balance " + Ui.money(Json.num(row.get("balance"))) + ")  ▸");
-        if (totalView != null) showTotals();
+        if (modeButtons != null) setMode(walkin() ? FULL : CREDIT);
+        else if (totalView != null) showTotals();
+    }
+
+    private boolean walkin() {
+        return party != null && Json.num(party.get("is_walkin")) != 0;
+    }
+
+    private void setMode(String m) {
+        mode = m;
+        boolean w = walkin();
+        for (Button b : modeButtons) {
+            boolean on = m.equals(b.getTag());
+            b.setBackground(on ? Ui.box(Ui.NAVY, Ui.dp(this, 10)) : Ui.outline(this, android.graphics.Color.WHITE, Ui.NAVY));
+            b.setTextColor(on ? android.graphics.Color.WHITE : Ui.NAVY);
+            b.setAlpha(w && !FULL.equals(b.getTag()) ? 0.35f : 1f);
+        }
+        if (cash == null) return;
+        cash.setEnabled(PARTIAL.equals(m));
+        filling = true;
+        try {
+            if (CREDIT.equals(m)) cash.setText("0");
+            else if (PARTIAL.equals(m)) cash.setText("");
+        } finally {
+            filling = false;
+        }
+        showTotals();
+        if (PARTIAL.equals(m)) cash.requestFocus();
     }
 
     private boolean phone(Map<String, Object> p) {
@@ -267,7 +329,7 @@ public class DocActivity extends BaseActivity {
         if (totalView == null || cash == null) return;
         double total = Engine.total(kind, data());
         totalView.setText(Ui.money(total));
-        if (!cashTouched && "sale".equals(kind)) {       // like the computer: a cash sale is paid in full
+        if ("sale".equals(kind) && FULL.equals(mode)) {   // full payment follows the total
             String full = Pick.qty(Engine.round2(total));
             if (!full.equals(cash.getText().toString())) {
                 filling = true;
@@ -279,11 +341,36 @@ public class DocActivity extends BaseActivity {
             }
         }
         double left = total - Pick.num(cash);
+        if ("sale".equals(kind)) {
+            double paid = Pick.num(cash);
+            balanceView.setText("Paid: " + Ui.money(paid) + "     Remaining: " + Ui.money(Math.max(left, 0)));
+            String st = total <= 0.004 ? "" : left <= 0.004 ? Engine.PAID : paid > 0.004 ? Engine.PARTLY : Engine.UNPAID;
+            if (statusChip != null) {
+                statusChip.setText(st);
+                statusChip.setBackground(Ui.box(statusColor(st), Ui.dp(this, 12)));
+                statusChip.setVisibility(st.isEmpty() ? View.GONE : View.VISIBLE);
+            }
+            return;
+        }
         balanceView.setText(customerSide ? ("sale".equals(kind) ? "On credit: " + Ui.money(left) : "Taken off the customer's account: " + Ui.money(left))
                 : ("purchase".equals(kind) ? "On credit (we owe): " + Ui.money(left) : "Taken off the supplier's account: " + Ui.money(left)));
     }
 
+    static int statusColor(String st) {
+        return Engine.PAID.equals(st) ? Ui.GREEN : Engine.PARTLY.equals(st) ? Ui.ORANGE : Ui.RED;
+    }
+
     private boolean save() {
+        if ("sale".equals(kind) && PARTIAL.equals(mode)) {
+            double total = Engine.total(kind, data()), paid = Pick.num(cash);
+            if (paid <= 0.004 || paid >= total - 0.004) {
+                new AlertDialog.Builder(this).setTitle("Partial payment")
+                        .setMessage("Enter the amount received now: more than 0 and less than " + Ui.money(total)
+                                + ".\n(For the whole amount choose Full Payment; for nothing choose Credit.)")
+                        .setPositiveButton("OK", null).show();
+                return false;
+            }
+        }
         try {
             Op op = Local.engine(this).record(kind, data());
             Sync.now(this);

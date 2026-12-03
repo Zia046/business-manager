@@ -83,3 +83,41 @@ def delete_expense(db, expense_id):
 
 
 __all__ = ["post_ledger"]
+
+
+def invoice_settlement(db, invoice_ids=None) -> dict:
+    """Paid / Partially Paid / Unpaid of each sale invoice. Nothing is stored for this: money received from a
+    customer goes to his account (as always) and is counted against his OLDEST unpaid bills first. So each
+    bill's status follows from what was paid at the sale and from what he still owes now.
+    Returns {invoice_id: {"settled", "left", "status"}}. The Android app works it out the same way."""
+    where, args = "", ()
+    if invoice_ids is not None:
+        ids = [int(i) for i in invoice_ids]
+        if not ids:
+            return {}
+        where = f" AND party_id IN (SELECT party_id FROM invoices WHERE id IN ({','.join('?' * len(ids))}))"
+        args = tuple(ids)
+    rows = db.query("SELECT id, party_id, total, paid, status FROM invoices WHERE 1=1" + where
+                    + " ORDER BY date, id", args)
+    owed = {r["id"]: r["balance"] for r in db.query(
+        "SELECT p.id, p.opening_balance + COALESCE((SELECT SUM(debit-credit) FROM ledger WHERE party_id=p.id),0) "
+        "AS balance FROM parties p WHERE p.kind='customer'")}
+    by_party = {}
+    for r in rows:
+        by_party.setdefault(r["party_id"], []).append(r)
+    out = {}
+    for pid, invs in by_party.items():
+        active = [r for r in invs if r["status"] != "cancelled"]
+        pool = r2(sum(max(r["total"] - r["paid"], 0) for r in active) - max(owed.get(pid, 0) or 0, 0))
+        for r in invs:
+            if r["status"] == "cancelled":
+                out[r["id"]] = {"settled": 0.0, "left": 0.0, "status": "Cancelled"}
+                continue
+            left = max(r2(r["total"] - r["paid"]), 0)
+            take = min(left, max(pool, 0))
+            pool = r2(pool - take)
+            left = r2(left - take)
+            settled = r2(r["total"] - left)
+            status = "Paid" if left <= 0.004 else ("Partially Paid" if settled > 0.004 else "Unpaid")
+            out[r["id"]] = {"settled": settled, "left": left, "status": status}
+    return out

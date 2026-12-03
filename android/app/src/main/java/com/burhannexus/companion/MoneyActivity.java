@@ -18,6 +18,8 @@ public class MoneyActivity extends BaseActivity {
     private String kind, partyKey;
     private Button partyButton;
     private TextView balance;
+    private LinearLayout bills;
+    private EditText amount;
 
     @Override
     protected String screenKey() {
@@ -39,8 +41,8 @@ public class MoneyActivity extends BaseActivity {
             card.addView(partyButton);
             balance = Ui.text(this, "", 14, Ui.MUTED, false);
             card.addView(balance, Ui.lp(this, 6));
-            String pre = getIntent().getStringExtra("party");
-            if (pre != null) setParty(pre, Local.engine(this).parties(pk).get(pre));
+            bills = Ui.column(this);
+            card.addView(bills, Ui.lp(this, 4));
         } else {
             category = Pick.field(this, card, "Category *", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
             final EditText cat = category;
@@ -57,7 +59,11 @@ public class MoneyActivity extends BaseActivity {
                 card.addView(hint);
             }
         }
-        EditText amount = Pick.money(this, card, "Amount *");
+        amount = Pick.money(this, card, "Amount *");
+        String pre = getIntent().getStringExtra("party");
+        if (pre != null && partyButton != null) {
+            setParty(pre, Local.engine(this).parties("receipt".equals(kind) ? "customer" : "supplier").get(pre));
+        }
         EditText note = Pick.field(this, card, "Note", InputType.TYPE_CLASS_TEXT);
         page.addView(card);
         Button save = Ui.button(this, "SAVE", Ui.RED);
@@ -87,5 +93,25 @@ public class MoneyActivity extends BaseActivity {
         partyButton.setText(Json.txt(row.get("name")) + "  ▸");
         double bal = Json.num(row.get("balance"));
         balance.setText(("receipt".equals(kind) ? "Customer owes: " : "We owe: ") + Ui.money(bal));
+        if (!"receipt".equals(kind)) return;
+        bills.removeAllViews();
+        java.util.List<Map<String, Object>> open = Local.engine(this).unpaidInvoices(key);
+        if (open.isEmpty()) return;
+        bills.addView(Ui.text(this, "Unpaid bills (money received is counted against the oldest bill first, "
+                + "as on the computer). Tap a bill to receive its remaining amount.", 12, Ui.MUTED, false), Ui.lp(this, 6));
+        for (Map<String, Object> inv : open) {
+            LinearLayout r = Ui.row(this);
+            double left = Json.num(inv.get("left"));
+            String date = Json.txt(inv.get("date"));
+            r.addView(Ui.text(this, Json.txt(inv.get("no")) + "  " + (date.length() >= 10 ? date.substring(0, 10) : date)
+                    + "\nTotal " + Ui.money(Json.num(inv.get("total"))) + " · Paid " + Ui.money(Json.num(inv.get("settled")))
+                    + " · Left " + Ui.money(left), 13, Ui.TEXT, false),
+                    new LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            String st = Json.txt(inv.get("pay_status"));
+            r.addView(Ui.chip(this, st, DocActivity.statusColor(st)));
+            r.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 6));
+            r.setOnClickListener(v -> amount.setText(Pick.qty(left)));
+            bills.addView(r);
+        }
     }
 }

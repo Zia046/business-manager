@@ -397,7 +397,7 @@ def test_all_report_builders(shop):
     assert B.sale_summary_report(db, f, t)["summary"] == [("Total sales", "100,000.00")]
     assert B.products_report(db)["summary"] == [("Products", "1")]
     il = B.invoice_list_report(db, f, t)
-    assert il["rows"][0][0] == "INV-00001" and il["rows"][0][-1] == "Active"
+    assert il["rows"][0][0] == "INV-00001" and il["rows"][0][-1] in ("Paid", "Partially Paid", "Unpaid")
     trading.cancel_invoice(db, inv)
     assert B.invoice_list_report(db, f, t)["rows"][0][-1] == "Cancelled"
 
@@ -2786,3 +2786,106 @@ def test_android_scenarios_against_windows(shop, java_phone):
     assert d["conflicts"] == 1 and d["unsent"] == 0 and d["phones_in_stock"] == reports.dashboard(db)["phones_in_stock"] == 2
     w = reports.dashboard(db)
     assert d["today_sales"] == w["today_sales"] and d["receivable"] == reports.all_balances(db, "customer")["total"]
+
+
+def test_invoice_payment_status_full_partial_credit_and_receipts_oldest_first(shop):
+    """Windows rules: Full / Partial / Credit at the sale; money received later counts against the oldest bills."""
+    from app.services.payments import invoice_settlement
+    db, sup, cust, prod = shop
+    trading.create_purchase(db, sup, [{"product_id": prod, "qty": 20, "price": 100}], paid=2000)
+    walkin = db.scalar("SELECT id FROM parties WHERE is_walkin=1")
+    item = [{"product_id": prod, "qty": 1, "price": 1000}]
+    full = trading.create_invoice(db, cust, item, paid=1000)
+    part = trading.create_invoice(db, cust, item, paid=400)
+    cred = trading.create_invoice(db, cust, item, paid=0)
+    wfull = trading.create_invoice(db, walkin, item, paid=1000)
+    for paid in (0, 500):                                       # walk-in: full payment only, like before
+        with pytest.raises(BusinessError, match="Walk-in customer must pay in full"):
+            trading.create_invoice(db, walkin, item, paid=paid)
+    st = invoice_settlement(db)
+    assert st[full] == {"settled": 1000, "left": 0, "status": "Paid"}
+    assert st[part] == {"settled": 400, "left": 600, "status": "Partially Paid"}
+    assert st[cred] == {"settled": 0, "left": 1000, "status": "Unpaid"}
+    assert st[wfull]["status"] == "Paid"
+    payments.receive_from_customer(db, cust, 200)               # goes to the oldest unpaid bill
+    st = invoice_settlement(db)
+    assert st[part] == {"settled": 600, "left": 400, "status": "Partially Paid"} and st[cred]["status"] == "Unpaid"
+    payments.receive_from_customer(db, cust, 400)               # finishes the partly paid bill
+    st = invoice_settlement(db)
+    assert st[part]["status"] == "Paid" and st[cred]["left"] == 1000
+    payments.receive_from_customer(db, cust, 300)
+    st = invoice_settlement(db, [cred])
+    assert st[cred] == {"settled": 300, "left": 700, "status": "Partially Paid"}
+    payments.receive_from_customer(db, cust, 700)
+    assert invoice_settlement(db)[cred]["status"] == "Paid"
+    assert reports.all_balances(db)["total"] == 0
+    # one receipt = one voucher, one ledger line, one cash line; no invoice is touched
+    assert db.scalar("SELECT COUNT(*) FROM vouchers WHERE kind='receipt'") == 4
+    assert db.scalar("SELECT COUNT(*) FROM invoices") == 4
+    assert db.scalar("SELECT SUM(paid) FROM invoices") == 2400
+    trading.cancel_invoice(db, cred)
+    assert invoice_settlement(db)[cred]["status"] == "Cancelled"
+    from app.reports import builders as B
+    rep = B.invoice_list_report(db, "2000-01-01", "2999-12-31")
+    statuses = {r[0]: r[6] for r in rep["rows"]}
+    assert sorted(statuses.values()) == ["Cancelled", "Paid", "Paid", "Paid"]
+
+
+def test_android_payment_status_matches_windows(shop, java_phone):
+    """The 14 checks of the Sales Payment brief, done on the phone and compared with Windows."""
+    import json
+    from app.services.payments import invoice_settlement
+    db, sup, cust, prod = shop
+    ph = java_phone
+    trading.create_purchase(db, sup, [{"product_id": prod, "qty": 30, "price": 100}], paid=3000)
+    walkin = db.scalar("SELECT id FROM parties WHERE is_walkin=1")
+    assert ph.out("sync").startswith("true")
+    item = [{"product_id": prod, "qty": 1, "price": 1000}]
+    sale = lambda party, paid: ph.record("sale", {"party_id": party, "items": item, "paid": paid})
+    owes = lambda: _by(ph.out("parties customer"), "id", cust)["balance"]
+
+    def status(no):
+        d = _by(ph.out("docs invoice"), "no", no)
+        return d["pay_status"], d["settled"], d["left"]
+
+    # 1-3: regular customer - full, partial, credit (nothing becomes Paid by itself)
+    nos = [sale(cust, p)["out"]["no"] for p in (1000, 400, 0)]
+    assert [status(n) for n in nos] == [("Paid", 1000, 0), ("Partially Paid", 400, 600), ("Unpaid", 0, 1000)]
+    # 4-6: walk-in - full payment only, exactly like Windows
+    w = sale(walkin, 1000)
+    assert w["ok"] and status(w["out"]["no"])[0] == "Paid"
+    for paid in (500, 0):
+        bad = sale(walkin, paid)
+        assert not bad["ok"] and "Walk-in customer must pay in full" in bad["invalid"]
+    assert owes() == 1600
+    ph.out("sync")
+    win = invoice_settlement(db)
+    by_no = {db.scalar("SELECT no FROM invoices WHERE id=?", (i,)): s for i, s in win.items()}
+    for n in nos + [w["out"]["no"]]:                                           # phone and Windows agree
+        p = status(n)
+        assert (by_no[n]["status"], by_no[n]["settled"], by_no[n]["left"]) == p
+    # 7-9: receive money: oldest bill first; then the rest; then the last part
+    assert ph.record("receipt", {"party_id": cust, "amount": 600})["ok"]
+    assert status(nos[1])[0] == "Paid" and status(nos[2])[0] == "Unpaid"   # shown at once, before sync
+    assert ph.record("receipt", {"party_id": cust, "amount": 300})["ok"]
+    assert status(nos[2]) == ("Partially Paid", 300, 700)
+    # 10: more than the customer owes is refused
+    over = ph.record("receipt", {"party_id": cust, "amount": 701})
+    assert not over["ok"] and "more than the customer owes" in over["invalid"]
+    # 13: the same payment pressed twice is saved once
+    assert ph.record("receipt", {"party_id": cust, "amount": 700})["ok"]
+    twice = ph.record("receipt", {"party_id": cust, "amount": 700})
+    assert not twice["ok"] and "not saved a second time" in twice["invalid"]
+    assert status(nos[2]) == ("Paid", 1000, 0) and owes() == 0
+    # 11-12: sync, then close and reopen the app: still right, nothing counted twice
+    ph.out("sync")
+    ph.out("restart")
+    ph.out("sync")
+    assert all(status(n)[0] == "Paid" for n in nos) and owes() == 0
+    # 14: Windows books - one voucher per payment, no extra invoices, customer settled, reports agree
+    assert db.scalar("SELECT COUNT(*) FROM vouchers WHERE kind='receipt'") == 3
+    assert db.scalar("SELECT SUM(amount) FROM vouchers WHERE kind='receipt'") == 1600
+    assert db.scalar("SELECT COUNT(*) FROM invoices") == 4
+    assert customer_balance(db.conn, cust) == 0
+    assert all(s["status"] == "Paid" for s in invoice_settlement(db).values())
+    assert ph.out("dashboard")["receivable"] == reports.dashboard(db)["receivable"] == 0

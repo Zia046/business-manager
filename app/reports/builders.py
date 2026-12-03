@@ -293,9 +293,12 @@ def invoice_list_report(db, date_from, date_to):
                     (date_from + " 00:00:00", date_to + " 23:59:59"))
     rep = _new("Invoice Print", f"{date_from}  to  {date_to}",
                ["Invoice", "Date", "Customer", "Total", "Paid", "Balance", "Status"], (3, 4, 5))
+    from ..services.payments import invoice_settlement
+    state = invoice_settlement(db, [r["id"] for r in rows])     # later receipts count against the oldest bills
     for r in rows:
-        rep["rows"].append([r["no"], r["date"][:16], r["customer"], money(r["total"]), money(r["paid"]),
-                            money(r["total"] - r["paid"]), "Cancelled" if r["status"] == "cancelled" else "Active"])
+        s = state.get(r["id"], {"settled": r["paid"], "left": r["total"] - r["paid"], "status": ""})
+        rep["rows"].append([r["no"], r["date"][:16], r["customer"], money(r["total"]), money(s["settled"]),
+                            money(s["left"]), s["status"]])
     rep["summary"] = [("Invoices", str(len(rows)))]
     return rep
 

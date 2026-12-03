@@ -180,15 +180,17 @@ public class ListActivity extends BaseActivity {
         if (!party.isEmpty() && !"null".equals(party)) sub.append(" · ").append(party);
         if ("return".equals(kind)) sub.append(" · ").append("sale".equals(d.get("kind")) ? "sale return" : "purchase return");
         if ("voucher".equals(kind)) sub.append(" · ").append("receipt".equals(d.get("kind")) ? "received" : "paid");
-        if ("invoice".equals(kind)) {
-            double left = Json.num(d.get("total")) - Json.num(d.get("paid"));
-            if (left > 0.004) sub.append(" · credit ").append(Ui.money(left));
-        }
+        if ("invoice".equals(kind) && Json.num(d.get("left")) > 0.004) sub.append(" · left ").append(Ui.money(Json.num(d.get("left"))));
         c.addView(Ui.text(this, sub.toString(), 12, Ui.MUTED, false));
         TextView bd = badge(d);
-        if (bd != null) {
+        String st = "invoice".equals(kind) && !"cancelled".equals(d.get("status")) ? Json.txt(d.get("pay_status")) : "";
+        if (bd != null || !st.isEmpty()) {
             LinearLayout r = Ui.row(this);
-            r.addView(bd);
+            if (!st.isEmpty()) r.addView(Ui.chip(this, st, DocActivity.statusColor(st)));
+            if (bd != null) {
+                if (!st.isEmpty()) r.addView(Ui.gap(this, 6));
+                r.addView(bd);
+            }
             c.addView(r, Ui.lp(this, 4));
         }
         if (!"voucher".equals(kind) && !"expense".equals(kind)) {

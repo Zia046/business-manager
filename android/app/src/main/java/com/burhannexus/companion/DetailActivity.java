@@ -101,10 +101,21 @@ public class DetailActivity extends BaseActivity {
         tot.addView(Ui.text(this, "Total: " + Ui.money(Json.num(d.get("total"))), 18, Ui.NAVY, true));
         String cashKey = d.containsKey("paid") ? "paid" : d.containsKey("refunded") ? "refunded" : "received";
         double cash = Json.num(d.get(cashKey));
-        tot.addView(Ui.text(this, ("paid".equals(cashKey) ? "Paid: " : "refunded".equals(cashKey) ? "Refunded: " : "Received: ")
-                + Ui.money(cash), 14, Ui.TEXT, false));
-        double left = Json.num(d.get("total")) - cash;
-        if (left > 0.004 && "invoice".equals(kind)) tot.addView(Ui.text(this, "Balance (credit): " + Ui.money(left), 14, Ui.RED, true));
+        if ("invoice".equals(kind) && d.containsKey("pay_status")) {
+            double left = Json.num(d.get("left"));
+            tot.addView(Ui.text(this, "Paid: " + Ui.money(Json.num(d.get("settled")))
+                    + (Json.num(d.get("settled")) - cash > 0.004 ? "   (" + Ui.money(cash) + " at the sale)" : ""), 14, Ui.TEXT, false));
+            tot.addView(Ui.text(this, "Remaining: " + Ui.money(left), 14, left > 0.004 ? Ui.RED : Ui.TEXT, true));
+            String st = Json.txt(d.get("pay_status"));
+            if (!st.isEmpty() && !"cancelled".equals(d.get("status"))) {
+                LinearLayout r = Ui.row(this);
+                r.addView(Ui.chip(this, st, DocActivity.statusColor(st)));
+                tot.addView(r, Ui.lp(this, 6));
+            }
+        } else {
+            tot.addView(Ui.text(this, ("paid".equals(cashKey) ? "Paid: " : "refunded".equals(cashKey) ? "Refunded: " : "Received: ")
+                    + Ui.money(cash), 14, Ui.TEXT, false));
+        }
         String note = Json.txt(d.get("note"));
         if (!note.isEmpty() && !"null".equals(note)) tot.addView(Ui.text(this, "Note: " + note, 13, Ui.MUTED, false));
         box.addView(tot, Ui.lp(this, 8));
@@ -143,7 +154,13 @@ public class DetailActivity extends BaseActivity {
             if (!imei.isEmpty()) sb.append("IMEI ").append(imei).append('\n');
         }
         sb.append("\nTotal: ").append(Ui.money(Json.num(d.get("total"))));
-        if (d.containsKey("paid")) sb.append("\nPaid: ").append(Ui.money(Json.num(d.get("paid"))));
+        if (d.containsKey("pay_status")) {
+            sb.append("\nPaid: ").append(Ui.money(Json.num(d.get("settled"))))
+                    .append("\nRemaining: ").append(Ui.money(Json.num(d.get("left"))))
+                    .append("\nStatus: ").append(Json.txt(d.get("pay_status")));
+        } else if (d.containsKey("paid")) {
+            sb.append("\nPaid: ").append(Ui.money(Json.num(d.get("paid"))));
+        }
         return sb.toString();
     }
 }

@@ -248,3 +248,13 @@ Phone par Outstanding dekhne aur payment reminder bhejne ke liye. Data computer 
 - Phone ke bill number alag hote hain: pehla phone MB1-00001, MB1-00002…, doosra phone MB2-… Computer ke INV- number waise hi chalte hain.
 - **Pehli sale se pehle** ek dafa phone ko computer ke sath (same Wi-Fi) sync hone dein – is se phone ko apni number series milti hai.
 - Agar phone aur computer dono ne aakhri piece bech diya to dono sale qaim rehti hain aur stock minus mein dikhata hai (warning ke sath). Agar **ek hi IMEI** dono jagah bik gaya to phone wali entry roki jati hai: Computer par *Mobile App* window mein "Phone entries needing attention" mein nazar aati hai – dekh kar "Dismiss" karein. Phone par bhi menu > Sync & Conflicts mein nazar aati hai.
+
+## Android 3.1 – Sale ki payment (Full / Partial / Credit)
+
+- Nayi Sale par "Payment" ke teen button hain: **Full Payment**, **Partial**, **Credit**. Bill khud se Paid nahi hota.
+  - Saved customer: shuru mein **Credit** (Unpaid). Poori raqam li to Full Payment, kuch li to Partial aur raqam likhein.
+  - Walk-in customer: sirf **Full Payment** (bilkul computer ki tarah). Udhaar ke liye customer ka naam chunein.
+- Bill par saaf likha hota hai: Total, Paid, Remaining aur Status – **Paid** (hara), **Partially Paid** (narangi), **Unpaid** (laal).
+- **Receive Payment**: customer chunein to us ke baqi bill nazar aate hain; bill par tap karein to us ki baqi raqam khud likh jati hai. Raqam customer ke khaate mein jama hoti hai aur sab se **purane** baqi bill par lagti hai (computer bhi yahi karta hai). Jitna customer ka baqaya hai us se zyada raqam qabool nahi hoti.
+- SAVE do dafa dabane se entry do dafa nahi banti.
+- Computer par **Invoice Print** list mein bhi ab har bill ka Paid, Balance aur Status (Paid / Partially Paid / Unpaid / Cancelled) isi hisaab se nazar aata hai.

@@ -448,7 +448,70 @@ public final class Engine {
             r.put("lines", lines);
             out.add(r);
         }
+        if ("invoice".equals(docKind)) settle(out);
         Collections.sort(out, (a, b) -> Json.txt(b.get("date")).compareTo(Json.txt(a.get("date"))));
+        return out;
+    }
+
+    public static final String PAID = "Paid", PARTLY = "Partially Paid", UNPAID = "Unpaid";
+
+    /** Same rule as the computer (payments.invoice_settlement): money received goes to the customer's account
+     *  and counts against his OLDEST unpaid bills first. Adds "settled", "left" and "pay_status" to each bill. */
+    private void settle(List<Map<String, Object>> invoices) {
+        Map<String, Map<String, Object>> customers = parties("customer");
+        Map<String, List<Map<String, Object>>> byParty = new HashMap<>();
+        List<Map<String, Object>> ordered = new ArrayList<>(invoices);
+        Collections.sort(ordered, (a, b) -> {
+            int c = Json.txt(a.get("date")).replace('T', ' ').compareTo(Json.txt(b.get("date")).replace('T', ' '));
+            if (c != 0) return c;
+            boolean pa = a.get("id") instanceof String, pb = b.get("id") instanceof String;
+            if (pa != pb) return pa ? 1 : -1;                       // phone bills not yet on the computer come last
+            return pa ? 0 : Long.compare(Json.lng(a.get("id")), Json.lng(b.get("id")));
+        });
+        for (Map<String, Object> inv : ordered) {
+            if (Op.CONFLICT.equals(inv.get("sync")) || "conflict".equals(inv.get("sync"))) {
+                inv.put("settled", 0.0); inv.put("left", 0.0); inv.put("pay_status", "");
+                continue;
+            }
+            String pk = key(inv.get("party_id"));
+            List<Map<String, Object>> l = byParty.get(pk);
+            if (l == null) byParty.put(pk, l = new ArrayList<>());
+            l.add(inv);
+        }
+        for (Map.Entry<String, List<Map<String, Object>>> e : byParty.entrySet()) {
+            Map<String, Object> cust = customers.get(e.getKey());
+            double owed = cust == null ? 0 : Math.max(Json.num(cust.get("balance")), 0);
+            double pool = 0;
+            for (Map<String, Object> inv : e.getValue()) {
+                if (!"cancelled".equals(inv.get("status"))) {
+                    pool += Math.max(Json.num(inv.get("total")) - Json.num(inv.get("paid")), 0);
+                }
+            }
+            pool = round2(pool - owed);
+            for (Map<String, Object> inv : e.getValue()) {
+                if ("cancelled".equals(inv.get("status"))) {
+                    inv.put("settled", 0.0); inv.put("left", 0.0); inv.put("pay_status", "Cancelled");
+                    continue;
+                }
+                double total = Json.num(inv.get("total"));
+                double left = Math.max(round2(total - Json.num(inv.get("paid"))), 0);
+                double take = Math.min(left, Math.max(pool, 0));
+                pool = round2(pool - take);
+                left = round2(left - take);
+                double settled = round2(total - left);
+                inv.put("settled", settled);
+                inv.put("left", left);
+                inv.put("pay_status", left <= 0.004 ? PAID : settled > 0.004 ? PARTLY : UNPAID);
+            }
+        }
+    }
+
+    /** A customer's bills that still have something to pay, oldest first. */
+    public List<Map<String, Object>> unpaidInvoices(String partyKey) {
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (Map<String, Object> inv : documents("invoice")) {
+            if (partyKey.equals(key(inv.get("party_id"))) && Json.num(inv.get("left")) > 0.004) out.add(0, inv);
+        }
         return out;
     }
 
@@ -556,12 +619,12 @@ public final class Engine {
     private long lastEntryAt;
 
     public synchronized Op record(String kind, Map<String, Object> data) throws Invalid {
-        check(kind, data);
         String same = kind + "|" + Json.write(data);
         long nowMs = System.currentTimeMillis();
         if (same.equals(lastEntry) && nowMs - lastEntryAt < SAME_ENTRY_MS) {
             throw new Invalid("This entry was just saved. It was not saved a second time.");
         }
+        check(kind, data);
         final Op op = new Op();
         op.opId = newId();
         op.kind = kind;
@@ -599,8 +662,14 @@ public final class Engine {
                 if (Json.num(d.get("amount")) <= 0) throw new Invalid("Amount must be more than zero");
                 return;
             case "receipt": case "supplier_payment": {
-                party(d, "receipt".equals(kind) ? "customer" : "supplier");
-                if (Json.num(d.get("amount")) <= 0) throw new Invalid("Amount must be more than zero");
+                Map<String, Object> who = party(d, "receipt".equals(kind) ? "customer" : "supplier");
+                double amount = Json.num(d.get("amount"));
+                if (amount <= 0) throw new Invalid("Amount must be more than zero");
+                double owed = round2(Json.num(who.get("balance")));
+                if ("receipt".equals(kind) && amount > owed + 0.004) {
+                    throw new Invalid(owed <= 0.004 ? "This customer owes nothing."
+                            : "Amount is more than the customer owes (" + String.format(Locale.US, "%.2f", owed) + ").");
+                }
                 return;
             }
             default:
