@@ -340,3 +340,37 @@ def test_mobile_app_window_lists_and_dismisses_phone_conflicts(db, qapp, monkeyp
     assert sync_hub.conflicts(db) == []
     dlg.timer.stop()
     dlg.close()
+
+
+def test_sale_invoice_shows_outstanding_advance_and_extra(db, qapp):
+    from app.ui import sale_invoice as SI
+    from app.services import trading, payments
+    p = masters.add_product(db, "USB Cable", 280, purchase_price=100, opening_stock=20, category="Accessories")
+    ahmed = masters.add_party(db, "customer", "Ahmed Khan", "03001234567")
+    trading.create_invoice(db, ahmed, [{"product_id": p, "qty": 1, "price": 280}], paid=300)     # 20 advance
+    owes = masters.add_party(db, "customer", "Bilal", "03001234568")
+    trading.create_invoice(db, owes, [{"product_id": p, "qty": 1, "price": 500}], paid=0)        # 500 due
+    dlg = SI.SaleInvoiceDialog(db)
+    dlg.show()
+    qapp.processEvents()
+    dlg._add_product(masters.search_products(db, "USB Cable")[0])
+    dlg.customer.setCurrentIndex(dlg.customer.findData(ahmed))
+    qapp.processEvents()
+    assert "Customer Advance" in dlg.cust_info.text() and "20.00" in dlg.cust_info.text()
+    assert dlg.applied_lbl.isVisible() and dlg.applied_lbl.text() == "20.00" and dlg.payable_lbl.text() == "260.00"
+    dlg.paid.setValue(300)                                       # 40 extra -> advance
+    qapp.processEvents()
+    assert dlg.balance_name.text() == "Extra Received" and "40.00 Customer Advance" in dlg.balance_lbl.text()
+    _shot(dlg, "sale_invoice_advance")
+    dlg.customer.setCurrentIndex(dlg.customer.findData(owes))   # changing the customer updates at once
+    dlg.paid.setValue(0)
+    qapp.processEvents()
+    assert "Previous Outstanding" in dlg.cust_info.text() and "500.00" in dlg.cust_info.text()
+    assert not dlg.applied_lbl.isVisible() and dlg.balance_lbl.text() == "280.00"
+    walkin = db.scalar("SELECT id FROM parties WHERE is_walkin=1")
+    dlg.customer.setCurrentIndex(dlg.customer.findData(walkin))
+    qapp.processEvents()
+    assert "Outstanding" not in dlg.cust_info.text() and not dlg.applied_lbl.isVisible()
+    dlg._force_close = True
+    dlg.close()
+    assert payments.customer_position(db.conn, ahmed)["advance"] == 20

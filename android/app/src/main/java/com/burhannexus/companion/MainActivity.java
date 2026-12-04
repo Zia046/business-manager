@@ -136,7 +136,7 @@ public class MainActivity extends BaseActivity {
         Map<String, Object> d = Local.engine(this).dashboard();
         set("today_sales", Ui.money(Json.num(d.get("today_sales"))), Json.lng(d.get("today_invoices")) + " bills today");
         set("month_sales", Ui.money(Json.num(d.get("month_sales"))), "sales this month");
-        set("receivable", Ui.money(Json.num(d.get("receivable"))), "to receive");
+        set("receivable", Ui.money(Json.num(d.get("receivable"))), "net: dues minus advances");
         set("payable", Ui.money(Json.num(d.get("payable"))), "to pay");
         set("cash", Ui.money(Json.num(d.get("cash"))), "as of last sync");
         set("stock_value", Ui.money(Json.num(d.get("stock_value"))), "at cost");

@@ -79,15 +79,28 @@ def _post_invoice(c, inv_id, no, date, party, items, discount, paid, note, allow
     if discount < 0 or total < 0:
         raise BusinessError("Invalid invoice discount")
     paid = r2(paid)
-    if paid < 0 or paid > total:
-        raise BusinessError("Paid amount must be between 0 and the invoice total")
+    if paid < 0:
+        raise BusinessError("Paid amount cannot be negative")
     if party["is_walkin"] and paid != total:
         raise BusinessError("Walk-in customer must pay in full. Select a saved customer for credit.")
+    # a saved customer may pay more than the bill: the extra clears his older dues, the rest is his advance;
+    # an advance he already has is used on this bill by itself (it is the same running balance)
+    from .payments import sale_split, customer_position
+    split = sale_split(customer_position(c, party["id"])["balance"], total, paid)
     c.execute("UPDATE invoices SET subtotal=?,discount=?,total=?,paid=?,cost_total=?,note=?,party_id=?,"
               "date=? WHERE id=?", (r2(subtotal), discount, total, paid, r2(cost_total), note,
                                     party["id"], date, inv_id))
-    post_ledger(c, party["id"], date, "invoice", inv_id, debit=total, note=no)
-    post_ledger(c, party["id"], date, "invoice", inv_id, credit=paid, note=f"Paid {no}")
+    used = f" - advance {split['advance_applied']:,.2f} used" if split["advance_applied"] > 0.004 else ""
+    post_ledger(c, party["id"], date, "invoice", inv_id, debit=total, note=f"{no}{used}")
+    extra = ""
+    if split["extra"] > 0.004:
+        parts = []
+        if split["to_old_due"] > 0.004:
+            parts.append(f"{split['to_old_due']:,.2f} to old balance")
+        if split["new_advance"] > 0.004:
+            parts.append(f"{split['new_advance']:,.2f} kept as advance")
+        extra = " - extra " + ", ".join(parts)
+    post_ledger(c, party["id"], date, "invoice", inv_id, credit=paid, note=f"Paid {no}{extra}")
     post_cash(c, date, "in", paid, "invoice", inv_id, party["id"], no)
 
 

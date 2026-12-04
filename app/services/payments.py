@@ -121,3 +121,33 @@ def invoice_settlement(db, invoice_ids=None) -> dict:
             status = "Paid" if left <= 0.004 else ("Partially Paid" if settled > 0.004 else "Unpaid")
             out[r["id"]] = {"settled": settled, "left": left, "status": status}
     return out
+
+
+# =============== customer due / advance ===============
+# A customer has ONE running balance in the ledger (as always): positive = he owes the shop (Due),
+# negative = the shop holds his money (Advance). Nothing extra is stored, so cancelling or editing a bill
+# (which removes that bill's ledger lines) gives back any advance it used and takes away any advance it made.
+def customer_position(conn, party_id) -> dict:
+    from .common import customer_balance
+    b = r2(customer_balance(conn, party_id) or 0)
+    return {"balance": b, "due": max(b, 0.0), "advance": max(-b, 0.0)}
+
+
+def sale_split(balance_before, total, received) -> dict:
+    """How a sale settles against the customer's account.
+    P = advance applied = MIN(advance, bill); payable = bill - P;
+    extra = MAX(0, received - payable): first clears his older dues, the rest becomes new advance;
+    bill_due = MAX(0, payable - received)."""
+    b, total, received = r2(balance_before), r2(total), r2(received)
+    due0, adv0 = max(b, 0.0), max(-b, 0.0)
+    applied = min(adv0, total)
+    payable = r2(total - applied)
+    extra = r2(max(0.0, received - payable))
+    bill_due = r2(max(0.0, payable - received))
+    to_old_due = r2(min(extra, due0))
+    new_advance = r2(extra - to_old_due)
+    after = r2(b + total - received)
+    return {"previous_due": due0, "previous_advance": adv0, "advance_applied": r2(applied), "payable": payable,
+            "received": received, "bill_due": bill_due, "extra": extra, "to_old_due": to_old_due,
+            "new_advance": new_advance, "balance_after": after,
+            "due_after": max(after, 0.0), "advance_after": max(-after, 0.0)}

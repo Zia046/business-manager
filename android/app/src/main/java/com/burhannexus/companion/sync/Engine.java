@@ -455,6 +455,25 @@ public final class Engine {
 
     public static final String PAID = "Paid", PARTLY = "Partially Paid", UNPAID = "Unpaid";
 
+    private static boolean counted(Map<String, Object> p) {
+        return Json.num(p.get("is_walkin")) == 0 && (p.get("active") == null || Json.num(p.get("active")) != 0);
+    }
+
+    /** Same as payments.sale_split on the computer. balanceBefore: + = customer owes (Due), - = his Advance.
+     *  P = MIN(advance, bill); payable = bill - P; extra = MAX(0, received - payable) first clears older dues,
+     *  the rest is new advance; billDue = MAX(0, payable - received). */
+    public static Map<String, Object> saleSplit(double balanceBefore, double total, double received) {
+        double b = round2(balanceBefore), t = round2(total), r = round2(received);
+        double due0 = Math.max(b, 0), adv0 = Math.max(-b, 0);
+        double applied = Math.min(adv0, t), payable = round2(t - applied);
+        double extra = round2(Math.max(0, r - payable)), billDue = round2(Math.max(0, payable - r));
+        double toOld = round2(Math.min(extra, due0)), newAdv = round2(extra - toOld), after = round2(b + t - r);
+        return Json.of("previous_due", due0, "previous_advance", adv0, "advance_applied", round2(applied),
+                "payable", payable, "received", r, "bill_due", billDue, "extra", extra, "to_old_due", toOld,
+                "new_advance", newAdv, "balance_after", after, "due_after", Math.max(after, 0.0),
+                "advance_after", Math.max(-after, 0.0));
+    }
+
     /** Same rule as the computer (payments.invoice_settlement): money received goes to the customer's account
      *  and counts against his OLDEST unpaid bills first. Adds "settled", "left" and "pay_status" to each bill. */
     private void settle(List<Map<String, Object>> invoices) {
@@ -572,8 +591,9 @@ public final class Engine {
             if (phone) phones += (int) Math.max(q, 0);
             else if (q <= Json.num(p.get("low_stock_level"))) low++;
         }
-        for (Map<String, Object> c : parties("customer").values()) receivable += Math.max(Json.num(c.get("balance")), 0);
-        for (Map<String, Object> s : parties("supplier").values()) payable += Math.max(Json.num(s.get("balance")), 0);
+        // net, like the computer: customers' dues minus customers' advances (walk-in and hidden parties left out)
+        for (Map<String, Object> c : parties("customer").values()) if (counted(c)) receivable += Json.num(c.get("balance"));
+        for (Map<String, Object> s : parties("supplier").values()) if (counted(s)) payable += Json.num(s.get("balance"));
         double cash = Json.num(Json.map(meta().get("dashboard")).get("cash"));
         for (Op o : unfinished()) {
             Map<String, Object> d = Json.obj(o.data);
@@ -737,7 +757,8 @@ public final class Engine {
         if ("sale".equals(kind)) {
             double disc = Json.num(d.get("discount")), paid = round2(Json.num(d.get("paid")));
             if (disc < 0 || total < 0) throw new Invalid("Invalid invoice discount");
-            if (paid < 0 || paid > total + 0.004) throw new Invalid("Paid amount must be between 0 and the invoice total");
+            if (paid < 0) throw new Invalid("Paid amount cannot be negative");
+            // a saved customer may pay more than the bill: the extra becomes his advance (checked below for walk-in)
             if (Json.num(party.get("is_walkin")) != 0 && Math.abs(paid - total) > 0.004) {
                 throw new Invalid("Walk-in customer must pay in full. Select a saved customer for credit.");
             }

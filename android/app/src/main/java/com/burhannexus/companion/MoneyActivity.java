@@ -92,7 +92,13 @@ public class MoneyActivity extends BaseActivity {
         if (row == null) return;
         partyButton.setText(Json.txt(row.get("name")) + "  ▸");
         double bal = Json.num(row.get("balance"));
-        balance.setText(("receipt".equals(kind) ? "Customer owes: " : "We owe: ") + Ui.money(bal));
+        if ("receipt".equals(kind) && bal < -0.004) {
+            balance.setText("Customer Advance: " + Ui.money(-bal) + " (owes nothing)");
+            balance.setTextColor(Ui.GREEN);
+        } else {
+            balance.setText(("receipt".equals(kind) ? "Customer owes: " : "We owe: ") + Ui.money(bal));
+            balance.setTextColor("receipt".equals(kind) && bal > 0.004 ? Ui.RED : Ui.MUTED);
+        }
         if (!"receipt".equals(kind)) return;
         bills.removeAllViews();
         java.util.List<Map<String, Object>> open = Local.engine(this).unpaidInvoices(key);

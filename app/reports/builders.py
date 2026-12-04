@@ -12,9 +12,22 @@ def money(x) -> str:
     return f"{x:,.2f}"
 
 
+DUE_RED, ADVANCE_GREEN = "#C62828", "#1E8E4E"
+
+
 def _new(title, subtitle, headers, numeric=()):
+    # colors: {(row, column): "#rrggbb"} text colour of single cells (customer Due red, Advance green)
     return {"title": title, "subtitle": subtitle, "headers": headers, "rows": [], "numeric": set(numeric),
-            "bold_rows": set(), "summary": []}
+            "bold_rows": set(), "summary": [], "colors": {}}
+
+
+def _due_adv(balance):
+    """'1,500.00 Due' / '20.00 Advance' and its colour, for a customer's running balance."""
+    if balance > 0.004:
+        return f"{money(balance)} Due", DUE_RED
+    if balance < -0.004:
+        return f"{money(-balance)} Advance", ADVANCE_GREEN
+    return money(0), None
 
 
 def _desc(r):
@@ -108,17 +121,52 @@ def customer_transactions_report(db, date_from, date_to, party_id=None):
                f"{party['name']} (ID {party['id']})   {date_from}  to  {date_to}",
                ["Date", "Description", "Debit", "Credit", "Balance"], (2, 3, 4))
     opening, closing = led["period_opening"], led["period_closing"]
-    rep["rows"].append(["", "Balance before this period", "", "", money(opening)])
+
+    def bal(v):
+        if not is_cust:
+            return money(v)
+        text, color = _due_adv(v)
+        if color:
+            rep["colors"][(len(rep["rows"]), 4)] = color
+        return text
+
+    rep["rows"].append(["", "Balance before this period", "", "", bal(opening)])
     rep["bold_rows"].add(0)
     for r in led["rows"]:
-        rep["rows"].append([r["date"][:16], _ledger_desc(r), money(r["debit"]) if r["debit"] else "",
-                            money(r["credit"]) if r["credit"] else "", money(r["balance"])])
+        desc = _customer_desc(r) if is_cust else _ledger_desc(r)
+        rep["rows"].append([r["date"][:16], desc, money(r["debit"]) if r["debit"] else "",
+                            money(r["credit"]) if r["credit"] else "", bal(r["balance"])])
     rep["rows"].append(["", "Closing balance", money(sum(r["debit"] for r in led["rows"])),
-                        money(sum(r["credit"] for r in led["rows"])), money(closing)])
+                        money(sum(r["credit"] for r in led["rows"])), bal(closing)])
     rep["bold_rows"].add(len(rep["rows"]) - 1)
-    rep["summary"] = [("Closing balance", money(closing)),
-                      ("Meaning", "customer owes us" if is_cust else "we owe supplier")]
+    if is_cust:
+        rep["summary"] = [("Closing balance", money(closing)),
+                          ("Customer Due", money(max(closing, 0))), ("Customer Advance", money(max(-closing, 0))),
+                          ("Net Outstanding", money(closing))]
+    else:
+        rep["summary"] = [("Closing balance", money(closing)), ("Meaning", "we owe supplier")]
     return rep
+
+
+def _customer_desc(r):
+    """Plain words for a customer's ledger line: what happened and, for advances, where it came from / went."""
+    note = r.get("note") or ""
+    t = r["ref_type"]
+    if t == "invoice" and r["debit"]:
+        base = "New Sale / Bill"
+        if " - advance " in note:
+            base += " (Advance Applied)"
+    elif t == "invoice":
+        base = "Payment at sale"
+        if "kept as advance" in note:
+            base += " (Customer Advance Created)"
+    elif t == "receipt":
+        base = "Payment Received"
+    elif t == "adjustment":
+        base = "Outstanding Adjustment"
+    else:
+        base = _LEDGER_LABELS.get(t, t)
+    return f"{base}: {note}" if note else base
 
 
 def cash_received_report(db, date_from, date_to):
@@ -226,32 +274,52 @@ def product_ledger_report(db, date_from, date_to, product_id=None):
 
 def all_customer_balance_report(db):
     b = R.all_balances(db, "customer")
-    rep = _new("All Customer Balance", "Customers who owe us", ["ID", "Customer", "Phone", "Balance"], (3,))
+    rep = _new("All Customer Balance", "Customers who owe us (Due) and customers' money we hold (Advance)",
+               ["ID", "Customer", "Phone", "Due", "Advance", "Net Balance"], (3, 4, 5))
     for r in b["rows"]:
-        rep["rows"].append([r["id"], r["name"], r["phone"] or "", money(r["balance"])])
-    rep["rows"].append(["", "TOTAL RECEIVABLE", "", money(b["total"])])
+        _cust_row(rep, [r["id"], r["name"], r["phone"] or ""], r["balance"])
+    rep["rows"].append(["", "TOTAL", "", money(b["due"]), money(b["advance"]), money(b["total"])])
     rep["bold_rows"].add(len(rep["rows"]) - 1)
-    rep["summary"] = [("Customers", str(len(b["rows"]))), ("Total", money(b["total"]))]
+    rep["summary"] = [("Customers", str(len(b["rows"]))), ("Total", money(b["total"])),
+                      ("Total Due", money(b["due"])), ("Total Advance", money(b["advance"]))]
     return rep
+
+
+def _cust_row(rep, head, balance, pad=0):
+    """Customer row: Due (red) and Advance (green) in their own columns, then the net balance."""
+    n, col = len(rep["rows"]), len(head)
+    due, adv = max(balance, 0), max(-balance, 0)
+    if due > 0.004:
+        rep["colors"][(n, col)] = DUE_RED
+    if adv > 0.004:
+        rep["colors"][(n, col + 1)] = ADVANCE_GREEN
+    rep["rows"].append(head + [money(due) if due > 0.004 else "", money(adv) if adv > 0.004 else "",
+                               money(balance)] + [""] * pad)
 
 
 def outstanding_report(db):
     """Outstanding: everyone who still owes the shop money - customers (credit sales) and persons who took
     a cash loan. The two kinds are listed and totalled apart, then added once. Suppliers are not listed."""
     o = R.outstanding(db)
-    rep = _new("Outstanding", "Money to be received", ["ID", "Type", "Name", "Phone", "Balance"], (4,))
+    rep = _new("Outstanding", "Money to be received (customer advances are taken off)",
+               ["ID", "Type", "Name", "Phone", "Due", "Advance", "Net Balance"], (4, 5, 6))
     for r in o["customers"]:
-        rep["rows"].append([r["id"], "Customer", r["name"], r["phone"] or "", money(r["balance"])])
-    rep["rows"].append(["", "", "CUSTOMER OUTSTANDING", "", money(o["customer_total"])])
+        _cust_row(rep, [r["id"], "Customer", r["name"], r["phone"] or ""], r["balance"])
+    rep["rows"].append(["", "", "CUSTOMER OUTSTANDING", "", money(o["customer_due"]), money(o["customer_advance"]),
+                        money(o["customer_total"])])
     rep["bold_rows"].add(len(rep["rows"]) - 1)
     if o["loans"]:
         for r in o["loans"]:
-            rep["rows"].append([f"L-{r['id']}", "Cash Loan", r["name"], r["phone"] or "", money(r["balance"])])
-        rep["rows"].append(["", "", "CASH LOAN OUTSTANDING", "", money(o["loan_total"])])
+            rep["rows"].append([f"L-{r['id']}", "Cash Loan", r["name"], r["phone"] or "", money(r["balance"]), "",
+                                money(r["balance"])])
+        rep["rows"].append(["", "", "CASH LOAN OUTSTANDING", "", "", "", money(o["loan_total"])])
         rep["bold_rows"].add(len(rep["rows"]) - 1)
-    rep["rows"].append(["", "", "TOTAL TO RECEIVE", "", money(o["total"])])
+    rep["rows"].append(["", "", "TOTAL TO RECEIVE (NET)", "", "", "", money(o["total"])])
     rep["bold_rows"].add(len(rep["rows"]) - 1)
     rep["summary"] = [("Customers", str(len(o["customers"]))), ("Total to receive", money(o["total"]))]
+    if o["customer_advance"]:
+        rep["summary"] += [("Customer due", money(o["customer_due"])),
+                           ("Customer advance", money(o["customer_advance"]))]
     if o["loans"]:
         rep["summary"] += [("Customer outstanding", money(o["customer_total"])),
                            ("Cash loan outstanding", money(o["loan_total"]))]

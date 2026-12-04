@@ -378,7 +378,7 @@ def test_all_report_builders(shop):
     payments.add_expense(db, "Rent", 5000)
     f, t = "2000-01-01", "2999-12-31"
     ct = B.customer_transactions_report(db, f, t, cust)
-    assert ct["rows"][-1][-1] == "60,000.00" and ct["summary"][0] == ("Closing balance", "60,000.00")
+    assert ct["rows"][-1][-1] == "60,000.00 Due" and ct["summary"][0] == ("Closing balance", "60,000.00")
     assert B.customer_transactions_report(db, f, t, None)["headers"] == ["Select a customer above"]
     cr = B.cash_received_report(db, f, t)
     assert cr["summary"] == [("Total received", "40,000.00")]
@@ -408,8 +408,8 @@ def test_customer_transactions_date_window(shop):
     trading.create_invoice(db, cust, [{"product_id": prod, "qty": 1, "price": 50000}], date="2026-01-10 10:00:00")
     payments.receive_from_customer(db, cust, 20000, "", "2026-02-05 10:00:00")
     rep = B.customer_transactions_report(db, "2026-02-01", "2026-02-28", cust)
-    assert rep["rows"][0][-1] == "50,000.00"            # balance before February
-    assert rep["rows"][-1][-1] == "30,000.00" and len(rep["rows"]) == 3
+    assert rep["rows"][0][-1] == "50,000.00 Due"        # balance before February
+    assert rep["rows"][-1][-1] == "30,000.00 Due" and len(rep["rows"]) == 3
 
 
 def test_ledger_period_with_no_entries_in_window(shop):
@@ -418,7 +418,7 @@ def test_ledger_period_with_no_entries_in_window(shop):
     trading.create_invoice(db, cust, [{"product_id": prod, "qty": 1, "price": 50000}], date="2026-01-10 10:00:00")
     rep = B.customer_transactions_report(db, "2026-03-01", "2026-03-31", cust)
     assert len(rep["rows"]) == 2                       # just opening + closing
-    assert rep["rows"][0][-1] == "50,000.00" and rep["rows"][-1][-1] == "50,000.00"
+    assert rep["rows"][0][-1] == "50,000.00 Due" and rep["rows"][-1][-1] == "50,000.00 Due"
     sup_rep = B.customer_transactions_report(db, "2000-01-01", "2999-12-31", sup)
     assert sup_rep["title"] == "Supplier Transactions" and sup_rep["rows"][-1][-1] == "400,000.00"
 
@@ -2889,3 +2889,119 @@ def test_android_payment_status_matches_windows(shop, java_phone):
     assert customer_balance(db.conn, cust) == 0
     assert all(s["status"] == "Paid" for s in invoice_settlement(db).values())
     assert ph.out("dashboard")["receivable"] == reports.dashboard(db)["receivable"] == 0
+
+
+def _cust_pos(db, cust):
+    return payments.customer_position(db.conn, cust)
+
+
+@pytest.mark.parametrize("case,before,bill,received,expect", [
+    ("A full payment", 0, 500, 500, dict(advance_applied=0, bill_due=0, due_after=0, advance_after=0)),
+    ("B partial", 0, 500, 200, dict(bill_due=300, due_after=300, advance_after=0)),
+    ("C credit", 0, 500, 0, dict(bill_due=500, due_after=500, advance_after=0)),
+    ("D extra", 0, 280, 300, dict(bill_due=0, new_advance=20, due_after=0, advance_after=20)),
+    ("E advance + rest", -200, 500, 300, dict(advance_applied=200, payable=300, bill_due=0, advance_after=0)),
+    ("F advance + part", -200, 500, 100, dict(advance_applied=200, payable=300, bill_due=200, advance_after=0)),
+    ("G advance > bill", -200, 150, 0, dict(advance_applied=150, payable=0, bill_due=0, advance_after=50)),
+    ("H old due + extra", 500, 280, 300, dict(previous_due=500, bill_due=0, extra=20, to_old_due=20,
+                                               new_advance=0, due_after=480, advance_after=0, balance_after=480)),
+])
+def test_sale_split_rules(case, before, bill, received, expect):
+    got = payments.sale_split(before, bill, received)
+    for k, v in expect.items():
+        assert got[k] == v, (case, k, got)
+    assert got["balance_after"] == round(before + bill - received, 2)          # nothing counted twice
+
+
+def test_customer_advance_through_real_sales_edit_cancel_and_reports(shop, tmp_path):
+    from app.reports import builders as B
+    from app.reports.invoice_pdf import build_invoice_pdf
+    import pypdf
+    import re
+    db, sup, cust, prod = shop
+    trading.create_purchase(db, sup, [{"product_id": prod, "qty": 50, "price": 100}], paid=5000)
+    item = lambda price: [{"product_id": prod, "qty": 1, "price": price}]
+    cash0 = reports.cash_in_hand(db)
+    # D: bill 280, customer gives 300 -> 20 advance, bill fully paid, no income counted twice
+    d = trading.create_invoice(db, cust, item(280), paid=300)
+    assert _cust_pos(db, cust) == {"balance": -20, "due": 0, "advance": 20}
+    assert reports.cash_in_hand(db) == cash0 + 300
+    assert payments.invoice_settlement(db)[d]["status"] == "Paid"
+    # G: advance 20 used by itself on the next bill (credit): pays only 480 more
+    g = trading.create_invoice(db, cust, item(500), paid=0)
+    assert _cust_pos(db, cust)["due"] == 480
+    st = payments.invoice_settlement(db)[g]
+    assert st == {"settled": 20, "left": 480, "status": "Partially Paid"}
+    # ledger shows where the advance came from and which bill used it
+    led = B.customer_transactions_report(db, "2000-01-01", "2999-12-31", cust)
+    descs = [r[1] for r in led["rows"]]
+    assert any("Customer Advance Created" in x and "20.00 kept as advance" in x for x in descs)
+    assert any("Advance Applied" in x and "advance 20.00 used" in x for x in descs)
+    assert any(r[-1] == "20.00 Advance" for r in led["rows"])
+    assert led["rows"][-1][-1] == "480.00 Due"
+    # cancelling the bill that used the advance gives the advance back
+    trading.cancel_invoice(db, g)
+    assert _cust_pos(db, cust)["advance"] == 20
+    # editing the bill that made the advance (now paid exactly) takes the advance away
+    trading.edit_invoice(db, d, cust, item(280), paid=280)
+    assert _cust_pos(db, cust) == {"balance": 0, "due": 0, "advance": 0}
+    trading.edit_invoice(db, d, cust, item(280), paid=500)            # and back: 220 advance
+    assert _cust_pos(db, cust)["advance"] == 220
+    # H: old due stays as due; extra first clears old due (shop rule), net outstanding is right
+    other = masters.add_party(db, "customer", "Ahmed Khan", "03001234567")
+    trading.create_invoice(db, other, item(500), paid=0)
+    h = trading.create_invoice(db, other, item(280), paid=300)
+    assert _cust_pos(db, other) == {"balance": 480, "due": 480, "advance": 0}
+    # totals: Net = Due - Advance, on dashboard and in the reports
+    bal = reports.all_balances(db, "customer")
+    assert (bal["due"], bal["advance"], bal["total"]) == (480, 220, 260)
+    assert reports.dashboard(db)["receivable"] == 260
+    out = B.outstanding_report(db)
+    assert ("Total to receive", "260.00") in out["summary"] and ("Customer advance", "220.00") in out["summary"]
+    assert any(v == B.ADVANCE_GREEN for v in out["colors"].values())
+    assert any(v == B.DUE_RED for v in out["colors"].values())
+    # walk-in unchanged: full payment only, never an advance
+    walkin = db.scalar("SELECT id FROM parties WHERE is_walkin=1")
+    for paid in (300, 200):
+        with pytest.raises(BusinessError, match="Walk-in customer must pay in full"):
+            trading.create_invoice(db, walkin, item(280), paid=paid)
+    # printed bill: item name only (no "@ price"), extra shown, account balance as advance
+    for size in ("80mm", "A4"):
+        pdf = build_invoice_pdf(db, d, tmp_path / f"d_{size}.pdf", size)
+        text = "".join(p.extract_text() for p in pypdf.PdfReader(pdf).pages)
+        assert not re.search(r"@\s*[\d,]", text) and "Extra received" in text and "(Advance)" in text
+    pdf = build_invoice_pdf(db, h, tmp_path / "h.pdf", "80mm")
+    text = pypdf.PdfReader(pdf).pages[0].extract_text()
+    assert not re.search(r"@\s*[\d,]", text) and "Account Balance" in text
+
+
+def test_android_customer_advance_matches_windows(shop, java_phone):
+    """Phone: same advance rules as Windows (split formula, extra -> advance, advance used on the next bill)."""
+    db, sup, cust, prod = shop
+    ph = java_phone
+    for before, bill, rec in [(0, 500, 500), (0, 500, 200), (0, 500, 0), (0, 280, 300), (-200, 500, 300),
+                              (-200, 500, 100), (-200, 150, 0), (500, 280, 300), (-75.5, 20.25, 1000)]:
+        assert ph.out(f"split {before} {bill} {rec}") == payments.sale_split(before, bill, rec)
+    trading.create_purchase(db, sup, [{"product_id": prod, "qty": 30, "price": 100}], paid=3000)
+    assert ph.out("sync").startswith("true")
+    item = lambda price: [{"product_id": prod, "qty": 1, "price": price}]
+    owes = lambda: _by(ph.out("parties customer"), "id", cust)["balance"]
+    d = ph.record("sale", {"party_id": cust, "items": item(280), "paid": 300})      # 20 extra -> advance
+    assert d["ok"] and owes() == -20
+    g = ph.record("sale", {"party_id": cust, "items": item(150), "paid": 0})        # advance covers it, 50 left?
+    assert g["ok"] and owes() == 130
+    assert ph.out("dashboard")["receivable"] == 130
+    ph.out("sync")
+    assert payments.customer_position(db.conn, cust) == {"balance": 130, "due": 130, "advance": 0}
+    nos = {r["no"]: r for r in db.query("SELECT no, total, paid FROM invoices")}
+    assert nos[d["out"]["no"]]["paid"] == 300 and nos[g["out"]["no"]]["paid"] == 0
+    st = {x["no"]: x["pay_status"] for x in ph.out("docs invoice")}
+    assert st[d["out"]["no"]] == "Paid" and st[g["out"]["no"]] == "Partially Paid"
+    # advance bigger than the next bill: the rest stays for later
+    assert ph.record("receipt", {"party_id": cust, "amount": 130})["ok"]
+    big = ph.record("sale", {"party_id": cust, "items": item(100), "paid": 300})    # 200 advance
+    small = ph.record("sale", {"party_id": cust, "items": item(150), "paid": 0})     # uses 150, 50 left
+    assert big["ok"] and small["ok"] and owes() == -50
+    ph.out("sync")
+    assert payments.customer_position(db.conn, cust)["advance"] == 50
+    assert ph.out("dashboard")["receivable"] == reports.dashboard(db)["receivable"] == -50

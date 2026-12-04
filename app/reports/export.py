@@ -77,8 +77,11 @@ def build_table_pdf(report, company, path):
             for i, h in enumerate(report["headers"])]
     data = [head]
     for i, row in enumerate(report["rows"]):
+        cc = report.get("colors", {})
         data.append([Paragraph(_esc(v), st("b", fontName=bold if i in report["bold_rows"] else reg,
-                                           alignment=TA_RIGHT if j in num else 0)) for j, v in enumerate(row)])
+                                           alignment=TA_RIGHT if j in num else 0,
+                                           textColor=colors.HexColor(cc[(i, j)]) if (i, j) in cc else colors.black))
+                     for j, v in enumerate(row)])
     # give text columns more room than numeric ones
     weights = [1.0 if j in num else 2.2 for j in range(ncols)]
     widths = [usable * w / sum(weights) for w in weights]

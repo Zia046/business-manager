@@ -258,3 +258,15 @@ Phone par Outstanding dekhne aur payment reminder bhejne ke liye. Data computer 
 - **Receive Payment**: customer chunein to us ke baqi bill nazar aate hain; bill par tap karein to us ki baqi raqam khud likh jati hai. Raqam customer ke khaate mein jama hoti hai aur sab se **purane** baqi bill par lagti hai (computer bhi yahi karta hai). Jitna customer ka baqaya hai us se zyada raqam qabool nahi hoti.
 - SAVE do dafa dabane se entry do dafa nahi banti.
 - Computer par **Invoice Print** list mein bhi ab har bill ka Paid, Balance aur Status (Paid / Partially Paid / Unpaid / Cancelled) isi hisaab se nazar aata hai.
+
+## Customer ka Baqaya aur Advance (Windows + Android 3.2)
+
+- **Bill par "@ qeemat" nahi**: printed bill (thermal) par item ka sirf naam aata hai; qeemat Amount mein shamil hai. A4 bill pehle jaisa hai.
+- **Customer chunte hi**: "Previous Outstanding: Rs. …" (laal) ya "Customer Advance: Rs. …" (hara) nazar aata hai. Walk-in ke liye kuch nahi.
+- **Zyada raqam di** (bill 280, diye 300): Paid now mein 300 likhein. "Extra Received 20" hara nazar aata hai:
+  - agar customer ka purana baqaya hai to yeh 20 pehle us baqaye se kat jate hain;
+  - baqaya nahi to 20 us ka **Advance** ban jate hain.
+- **Agla bill**: Advance khud lag jata hai ("Advance applied" hara, phir "Remaining payable"). Advance bill se bara ho to baqi advance agle bill ke liye mehfooz rehta hai.
+- Bill cancel ya edit karein to us bill ka advance ka asar khud wapas ho jata hai.
+- Reports: Outstanding aur All Customer Balance mein **Due** (laal) aur **Advance** (hara) alag column; total = Due − Advance (Net). Customer Transactions mein har line par likha hota hai: New Sale, Payment at sale, Customer Advance Created, Advance Applied, Payment Received…; balance "… Due" ya "… Advance".
+- Walk-in pehle jaisa: sirf poori payment, koi advance nahi.

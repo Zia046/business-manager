@@ -220,7 +220,10 @@ public class ListActivity extends BaseActivity {
         top.addView(Ui.text(this, Json.txt(p.get("name")), 15, Ui.NAVY, true),
                 new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         double bal = Json.num(p.get("balance"));
-        top.addView(Ui.text(this, Ui.money(bal), 15, bal > 0.004 ? Ui.RED : Ui.TEXT, true));
+        boolean cust = "customer".equals(kind);
+        String shown = !cust ? Ui.money(bal) : bal > 0.004 ? Ui.money(bal) + " Due"
+                : bal < -0.004 ? Ui.money(-bal) + " Advance" : Ui.money(0);
+        top.addView(Ui.text(this, shown, 15, bal > 0.004 ? Ui.RED : cust && bal < -0.004 ? Ui.GREEN : Ui.TEXT, true));
         c.addView(top);
         String ph = Json.txt(p.get("phone"));
         if (!ph.isEmpty() && !"null".equals(ph)) c.addView(Ui.text(this, ph, 12, Ui.MUTED, false));

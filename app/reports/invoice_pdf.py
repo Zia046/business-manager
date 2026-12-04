@@ -156,7 +156,7 @@ def build_invoice_pdf(db, invoice_id: int, out_path, size: str = "A4") -> str:
         widths = [usable * 0.52, usable * 0.14, usable * 0.34]
         for it in d["items"]:
             amount = it["qty"] * it["price"] - it["discount"]
-            rows.append([Paragraph(f"{_esc(it['product_name'])}{_imei_html(it, fs - 1)}{_warranty_html(it, inv['date'], fs - 1)}<br/>@ {_m(it['price'])}", s_norm),
+            rows.append([Paragraph(f"{_esc(it['product_name'])}{_imei_html(it, fs - 1)}{_warranty_html(it, inv['date'], fs - 1)}", s_norm),
                          Paragraph(_qty(it["qty"]), s_norm), Paragraph(_m(amount), s_right)])
         numeric = (1, 2)
     else:
@@ -185,8 +185,11 @@ def build_invoice_pdf(db, invoice_id: int, out_path, size: str = "A4") -> str:
     if inv["discount"]:
         t.append(["Discount", "- " + _m(inv["discount"])])
     t += [["GRAND TOTAL", _m(inv["total"])], ["Paid", _m(inv["paid"])], ["Balance Due", _m(d["balance_due"])]]
+    if d.get("extra_paid"):                    # paid more than the bill: kept in the customer's account
+        t.append(["Extra received", _m(d["extra_paid"])])
     if not party["is_walkin"]:
-        t.append(["Account Balance", _m(d["account_balance"])])
+        ab = d["account_balance"]
+        t.append(["Account Balance", _m(ab) if ab >= 0 else _m(-ab) + " (Advance)"])
     trows = [[Paragraph(a, s_bold if a in ("GRAND TOTAL", "Balance Due") else s_norm),
               Paragraph(b, st("tr", alignment=TA_RIGHT, fontName=bold if a in ("GRAND TOTAL", "Balance Due") else reg))]
              for a, b in t]

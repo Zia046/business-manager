@@ -36,7 +36,8 @@ public class DocActivity extends BaseActivity {
     static final String FULL = "full", PARTIAL = "partial", CREDIT = "credit";
     private String mode = CREDIT;
     private Button[] modeButtons;
-    private TextView statusChip;
+    private TextView statusChip, prevView;
+    private boolean fullTouched;          // Full Payment: the amount follows "remaining payable" until typed over
 
     static String title(String kind) {
         switch (kind) {
@@ -67,6 +68,9 @@ public class DocActivity extends BaseActivity {
         partyButton = Ui.outlineButton(this, "");
         partyButton.setOnClickListener(v -> Pick.party(this, customerSide ? "customer" : "supplier", (k, row) -> setParty(k, row)));
         page.addView(partyButton, Ui.lp(this, 4));
+        prevView = Ui.text(this, "", 14, Ui.TEXT, true);       // Previous Outstanding (red) / Customer Advance (green)
+        prevView.setVisibility(View.GONE);
+        page.addView(prevView, Ui.lp(this, 2));
         if ("sale".equals(kind)) {                       // default: walk-in customer, like the computer
             for (Map.Entry<String, Map<String, Object>> e : Local.engine(this).parties("customer").entrySet()) {
                 if (Json.num(e.getValue().get("is_walkin")) != 0) { setParty(e.getKey(), e.getValue()); break; }
@@ -119,6 +123,7 @@ public class DocActivity extends BaseActivity {
             public void onTextChanged(CharSequence s, int a, int c, int d) {}
             public void afterTextChanged(Editable s) {
                 if (filling) return;                     // our own fill-in: no second round (that looped for ever)
+                if (FULL.equals(mode)) fullTouched = true;
                 showTotals();
             }
         });
@@ -158,8 +163,31 @@ public class DocActivity extends BaseActivity {
         String who = customerSide ? "Customer" : "Supplier";
         partyButton.setText(row == null ? "Select " + who.toLowerCase() + " ▸"
                 : who + ": " + Json.txt(row.get("name")) + "   (balance " + Ui.money(Json.num(row.get("balance"))) + ")  ▸");
+        if ("sale".equals(kind) && prevView != null) {
+            double b = balanceBefore();
+            prevView.setVisibility(row == null || walkin() ? View.GONE : View.VISIBLE);
+            if (b > 0.004) {
+                prevView.setText("Previous Outstanding: Rs. " + Ui.money(b));
+                prevView.setTextColor(Ui.RED);
+            } else if (b < -0.004) {
+                prevView.setText("Customer Advance: Rs. " + Ui.money(-b) + "  (used on this bill by itself)");
+                prevView.setTextColor(Ui.GREEN);
+            } else {
+                prevView.setText("Previous Outstanding: Rs. 0");
+                prevView.setTextColor(Ui.MUTED);
+            }
+        }
         if (modeButtons != null) setMode(walkin() ? FULL : CREDIT);
         else if (totalView != null) showTotals();
+    }
+
+    /** The customer's balance before this bill, from the phone's copy of his account (+ owes, - advance). */
+    private double balanceBefore() {
+        return party == null || walkin() ? 0 : Json.num(party.get("balance"));
+    }
+
+    private Map<String, Object> split() {
+        return Engine.saleSplit(balanceBefore(), Engine.total(kind, data()), Pick.num(cash));
     }
 
     private boolean walkin() {
@@ -176,7 +204,8 @@ public class DocActivity extends BaseActivity {
             b.setAlpha(w && !FULL.equals(b.getTag()) ? 0.35f : 1f);
         }
         if (cash == null) return;
-        cash.setEnabled(PARTIAL.equals(m));
+        fullTouched = false;
+        cash.setEnabled(PARTIAL.equals(m) || (FULL.equals(m) && !w));   // Full: may type more -> advance
         filling = true;
         try {
             if (CREDIT.equals(m)) cash.setText("0");
@@ -329,8 +358,9 @@ public class DocActivity extends BaseActivity {
         if (totalView == null || cash == null) return;
         double total = Engine.total(kind, data());
         totalView.setText(Ui.money(total));
-        if ("sale".equals(kind) && FULL.equals(mode)) {   // full payment follows the total
-            String full = Pick.qty(Engine.round2(total));
+        if ("sale".equals(kind) && FULL.equals(mode) && (!fullTouched || walkin())) {   // follows what is payable
+            double payable = walkin() ? total : Json.num(Engine.saleSplit(balanceBefore(), total, 0).get("payable"));
+            String full = Pick.qty(Engine.round2(payable));
             if (!full.equals(cash.getText().toString())) {
                 filling = true;
                 try {
@@ -343,8 +373,37 @@ public class DocActivity extends BaseActivity {
         double left = total - Pick.num(cash);
         if ("sale".equals(kind)) {
             double paid = Pick.num(cash);
-            balanceView.setText("Paid: " + Ui.money(paid) + "     Remaining: " + Ui.money(Math.max(left, 0)));
-            String st = total <= 0.004 ? "" : left <= 0.004 ? Engine.PAID : paid > 0.004 ? Engine.PARTLY : Engine.UNPAID;
+            Map<String, Object> sp = split();
+            double applied = Json.num(sp.get("advance_applied")), billDue = Json.num(sp.get("bill_due"));
+            double extra = Json.num(sp.get("extra"));
+            StringBuilder h = new StringBuilder();
+            if (applied > 0.004) {
+                h.append("<font color='#1E8E4E'><b>Advance applied: ").append(Ui.money(applied)).append("</b></font><br>")
+                        .append("<b>Remaining payable: ").append(Ui.money(Json.num(sp.get("payable")))).append("</b><br>");
+            }
+            h.append("Paid now: ").append(Ui.money(paid)).append("<br>");
+            if (extra > 0.004) {
+                h.append("<font color='#1E8E4E'><b>Extra Received: ").append(Ui.money(extra)).append("</b>");
+                if (Json.num(sp.get("to_old_due")) > 0.004) {
+                    h.append("<br>").append(Ui.money(Json.num(sp.get("to_old_due")))).append(" to old balance");
+                }
+                if (Json.num(sp.get("new_advance")) > 0.004) {
+                    h.append("<br><b>Customer Advance: ").append(Ui.money(Json.num(sp.get("new_advance")))).append("</b>");
+                }
+                h.append("</font>");
+            } else {
+                h.append(billDue > 0.004 ? "<font color='#D32F3A'><b>" : "<b>")
+                        .append("Bill outstanding: ").append(Ui.money(billDue)).append(billDue > 0.004 ? "</b></font>" : "</b>");
+            }
+            if (!walkin() && party != null) {
+                double after = Json.num(sp.get("balance_after"));
+                h.append("<br>Customer total after this bill: ").append(after < -0.004
+                        ? "<font color='#1E8E4E'>" + Ui.money(-after) + " Advance</font>"
+                        : "<font color='#D32F3A'>" + Ui.money(after) + " Due</font>");
+            }
+            balanceView.setText(android.text.Html.fromHtml(h.toString(), android.text.Html.FROM_HTML_MODE_LEGACY));
+            String st = total <= 0.004 ? "" : billDue <= 0.004 ? Engine.PAID
+                    : paid + applied > 0.004 ? Engine.PARTLY : Engine.UNPAID;
             if (statusChip != null) {
                 statusChip.setText(st);
                 statusChip.setBackground(Ui.box(statusColor(st), Ui.dp(this, 12)));
@@ -362,7 +421,7 @@ public class DocActivity extends BaseActivity {
 
     private boolean save() {
         if ("sale".equals(kind) && PARTIAL.equals(mode)) {
-            double total = Engine.total(kind, data()), paid = Pick.num(cash);
+            double total = Json.num(split().get("payable")), paid = Pick.num(cash);
             if (paid <= 0.004 || paid >= total - 0.004) {
                 new AlertDialog.Builder(this).setTitle("Partial payment")
                         .setMessage("Enter the amount received now: more than 0 and less than " + Ui.money(total)

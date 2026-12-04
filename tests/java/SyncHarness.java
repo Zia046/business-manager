@@ -100,6 +100,11 @@ public class SyncHarness {
                         break;
                     }
                     case "dashboard": out = engine.dashboard(); break;
+                    case "split": {                                  // split <balance_before> <total> <received>
+                        String[] x = p[1].split(" ");
+                        out = Engine.saleSplit(Double.parseDouble(x[0]), Double.parseDouble(x[1]), Double.parseDouble(x[2]));
+                        break;
+                    }
                     case "products": out = new ArrayList<>(engine.products().values()); break;
                     case "parties": out = new ArrayList<>(engine.parties(p[1]).values()); break;
                     case "phones": out = engine.phonesInStock(Long.parseLong(p[1])); break;

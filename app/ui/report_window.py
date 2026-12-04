@@ -118,9 +118,11 @@ class ReportWindow(QDialog):
             return rep
         keep = [i for i, r in enumerate(rep["rows"]) if i in rep["bold_rows"] or any(text in str(c).lower() for c in r)]
         low = rep.get("low_rows", set())
+        new_of = {i: n for n, i in enumerate(keep)}
         return {**rep, "rows": [rep["rows"][i] for i in keep],
                 "bold_rows": {n for n, i in enumerate(keep) if i in rep["bold_rows"]},
-                "low_rows": {n for n, i in enumerate(keep) if i in low}}
+                "low_rows": {n for n, i in enumerate(keep) if i in low},
+                "colors": {(new_of[r], c): v for (r, c), v in rep.get("colors", {}).items() if r in new_of}}
 
     def _render(self, *_):
         if not self.report:
@@ -143,6 +145,9 @@ class ReportWindow(QDialog):
                     it.setFont(bold)
                 if r in rep.get("low_rows", ()):
                     it.setBackground(QColor("#FEE2E2"))  # low stock
+                color = rep.get("colors", {}).get((r, c))
+                if color:                                   # customer Due red / Advance green
+                    it.setForeground(QColor(color))
                 t.setItem(r, c, it)
         t.resizeColumnsToContents()
         t.horizontalHeader().setStretchLastSection(True)

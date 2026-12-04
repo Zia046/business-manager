@@ -53,7 +53,10 @@ def all_balances(db, kind="customer"):
         f"WHERE party_id=p.id),0) AS balance FROM parties p WHERE p.kind=? AND p.active=1 "
         f"AND p.is_walkin=0 ORDER BY p.name", (kind,))
     rows = [{**r, "balance": r2(r["balance"])} for r in rows if abs(r["balance"]) > 0.004]
-    return {"rows": rows, "total": r2(sum(r["balance"] for r in rows))}
+    due = r2(sum(r["balance"] for r in rows if r["balance"] > 0))
+    advance = r2(-sum(r["balance"] for r in rows if r["balance"] < 0))
+    # total = net (dues minus advances); due / advance kept apart for display
+    return {"rows": rows, "total": r2(due - advance), "due": due, "advance": advance}
 
 
 def outstanding(db):
@@ -63,7 +66,8 @@ def outstanding(db):
     cust = all_balances(db, "customer")
     lo = loans.people(db, only_open=True)
     loan_total = r2(sum(r["balance"] for r in lo))
-    return {"customers": cust["rows"], "customer_total": cust["total"], "loans": lo, "loan_total": loan_total,
+    return {"customers": cust["rows"], "customer_total": cust["total"], "customer_due": cust["due"],
+            "customer_advance": cust["advance"], "loans": lo, "loan_total": loan_total,
             "total": r2(cust["total"] + loan_total)}
 
 
@@ -108,7 +112,7 @@ def sale_summary(db, date_from, date_to, group="day"):
 
 def invoice_wise_summary(db, date_from, date_to):
     return db.query(
-        "SELECT i.id, i.no, i.date, p.name AS customer, i.total, i.paid, i.total-i.paid AS balance, "
+        "SELECT i.id, i.no, i.date, p.name AS customer, i.total, i.paid, MAX(i.total-i.paid, 0) AS balance, "
         "i.total-i.cost_total AS profit FROM invoices i JOIN parties p ON p.id=i.party_id "
         "WHERE i.status='active' AND i.date BETWEEN ? AND ? ORDER BY i.date, i.id",
         (date_from + _START, date_to + _END))
@@ -156,7 +160,8 @@ def invoice_detail(db, invoice_id):
     closing = customer_balance(db.conn, party["id"]) if not party["is_walkin"] else 0.0
     return {"invoice": inv, "items": items, "party": party,
             "company": db.one("SELECT * FROM company WHERE id=1"),
-            "balance_due": r2(inv["total"] - inv["paid"]),
+            "balance_due": r2(max(inv["total"] - inv["paid"], 0)),
+            "extra_paid": r2(max(inv["paid"] - inv["total"], 0)),
             "account_balance": r2(closing)}
 
 

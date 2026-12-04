@@ -32,6 +32,9 @@ def _spin(maximum=1e9):
 _OPEN_NUMBERS = set()        # invoice numbers held by the invoice windows that are open right now
 
 
+DUE_RED, ADVANCE_GREEN = "#C62828", "#1E8E4E"
+
+
 class SaleInvoiceDialog(EnterSafeDialog):
     def __init__(self, db, parent=None, invoice_id=None):
         super().__init__(parent)
@@ -194,10 +197,20 @@ class SaleInvoiceDialog(EnterSafeDialog):
         self.paid.valueChanged.connect(self._paid_edited)
         self.balance_lbl = QLabel("0.00")
         self.balance_lbl.setStyleSheet("font-weight: 700; font-size: 14px;")
+        # customer advance used on this bill, and what is left to pay
+        self.applied_lbl = QLabel("0.00")
+        self.applied_lbl.setStyleSheet(f"font-weight: 700; color: {ADVANCE_GREEN};")
+        self.payable_lbl = QLabel("0.00")
+        self.payable_lbl.setStyleSheet("font-weight: 700; font-size: 14px;")
+        self.balance_name = QLabel("Balance (credit)")
+        self._row_names = {}
         for i, (text, w) in enumerate((("Sub Total", self.subtotal_lbl), ("Discount", self.disc),
-                                       ("GRAND TOTAL", self.total_lbl), ("Paid now", self.paid),
-                                       ("Balance (credit)", self.balance_lbl))):
-            totals.addWidget(QLabel(text), i, 0)
+                                       ("GRAND TOTAL", self.total_lbl), ("Advance applied", self.applied_lbl),
+                                       ("Remaining payable", self.payable_lbl), ("Paid now", self.paid),
+                                       (self.balance_name, self.balance_lbl))):
+            name = text if isinstance(text, QLabel) else QLabel(text)
+            self._row_names[w] = name
+            totals.addWidget(name, i, 0)
             totals.addWidget(w, i, 1, Qt.AlignRight)
         bottom.addLayout(totals, 2)
         root.addLayout(bottom)
@@ -255,11 +268,30 @@ class SaleInvoiceDialog(EnterSafeDialog):
         pid = self._party_id()
         return bool(pid and self.db.scalar("SELECT is_walkin FROM parties WHERE id=?", (pid,)))
 
+    def _balance_before(self):
+        """The customer's running balance without this bill (when editing, the bill's own effect is taken out).
+        Positive = he owes (Due), negative = his money with us (Advance)."""
+        pid = self._party_id()
+        if not pid or self._is_walkin():
+            return 0.0
+        from ..services.payments import customer_position
+        b = customer_position(self.db.conn, pid)["balance"]
+        own = getattr(self, "_own_effect", None)
+        if own and own[0] == pid:
+            b -= own[1]
+        return round(b, 2)
+
     def _customer_changed(self, *_):
         pid = self._party_id()
         if pid and not self._is_walkin():
-            from ..services.common import customer_balance
-            self.cust_info.setText(f"Previous balance: {money(customer_balance(self.db.conn, pid))}")
+            b = self._balance_before()
+            if b > 0.004:
+                self.cust_info.setText(f"Previous Outstanding: <b style='color:{DUE_RED}'>Rs. {money(b)}</b>")
+            elif b < -0.004:
+                self.cust_info.setText(f"Customer Advance: <b style='color:{ADVANCE_GREEN}'>Rs. {money(-b)}</b>"
+                                       " (used on this bill by itself)")
+            else:
+                self.cust_info.setText("Previous Outstanding: Rs. 0.00")
         else:
             self.cust_info.setText("Cash sale - full payment" if pid else "")
         self._recalc()
@@ -430,7 +462,31 @@ class SaleInvoiceDialog(EnterSafeDialog):
             self._loading = True
             self.paid.setValue(max(total, 0))
             self._loading = False
-        self.balance_lbl.setText(money(total - self.paid.value()))
+        from ..services.payments import sale_split
+        walkin = self._is_walkin()
+        sp = sale_split(self._balance_before(), total, self.paid.value())
+        show_adv = sp["advance_applied"] > 0.004
+        for w in (self.applied_lbl, self.payable_lbl):
+            w.setVisible(show_adv)
+            self._row_names[w].setVisible(show_adv)
+        self.applied_lbl.setText(money(sp["advance_applied"]))
+        self.payable_lbl.setText(money(sp["payable"]))
+        if walkin or sp["extra"] <= 0.004:
+            self.balance_name.setText("Balance (credit)")
+            self.balance_name.setStyleSheet("")
+            self.balance_lbl.setStyleSheet(f"font-weight: 700; font-size: 14px; color: "
+                                           f"{DUE_RED if sp['bill_due'] > 0.004 else '#111827'};")
+            self.balance_lbl.setText(money(total - self.paid.value()) if walkin else money(sp["bill_due"]))
+        else:                                             # paid more than the bill
+            parts = []
+            if sp["to_old_due"] > 0.004:
+                parts.append(f"{money(sp['to_old_due'])} to old balance")
+            if sp["new_advance"] > 0.004:
+                parts.append(f"{money(sp['new_advance'])} Customer Advance")
+            self.balance_name.setText("Extra Received")
+            self.balance_name.setStyleSheet(f"color: {ADVANCE_GREEN}; font-weight: 700;")
+            self.balance_lbl.setStyleSheet(f"font-weight: 700; font-size: 14px; color: {ADVANCE_GREEN};")
+            self.balance_lbl.setText(money(sp["extra"]) + "  (" + ", ".join(parts) + ")")
         profit = d.profit()
         self.profit_lbl.setVisible(self.show_profit.isChecked())
         self.profit_lbl.setText(("Profit: " if profit >= 0 else "Loss: ") + money(abs(profit)))
@@ -454,6 +510,8 @@ class SaleInvoiceDialog(EnterSafeDialog):
             ln = self.draft.add_product(p, it["serial"], it["serial2"])
             ln.update(qty=it["qty"], price=it["price"], discount=it["discount"])
         self.disc.setValue(inv["discount"])
+        self._own_effect = (inv["party_id"], round(inv["total"] - inv["paid"], 2))   # taken out of "previous"
+        self._customer_changed()
         self._paid_manual = True
         self.paid.setValue(inv["paid"])
         self.note.setPlainText(inv["note"] or "")
@@ -495,6 +553,7 @@ class SaleInvoiceDialog(EnterSafeDialog):
         self.no_lbl.setText(f"Invoice No: <b>{self.inv_no}</b>")
         self.draft = InvoiceDraft()
         self._paid_manual = False
+        self._own_effect = None
         self.disc.setValue(0)
         self.paid.setValue(0)
         self.note.clear()
