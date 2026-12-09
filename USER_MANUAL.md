@@ -262,11 +262,12 @@ Phone par Outstanding dekhne aur payment reminder bhejne ke liye. Data computer 
 ## Customer ka Baqaya aur Advance (Windows + Android 3.2)
 
 - **Bill par "@ qeemat" nahi**: printed bill (thermal) par item ka sirf naam aata hai; qeemat Amount mein shamil hai. A4 bill pehle jaisa hai.
-- **Customer chunte hi**: "Previous Outstanding: Rs. …" (laal) ya "Customer Advance: Rs. …" (hara) nazar aata hai. Walk-in ke liye kuch nahi.
-- **Zyada raqam di** (bill 280, diye 300): Paid now mein 300 likhein. "Extra Received 20" hara nazar aata hai:
-  - agar customer ka purana baqaya hai to yeh 20 pehle us baqaye se kat jate hain;
-  - baqaya nahi to 20 us ka **Advance** ban jate hain.
-- **Agla bill**: Advance khud lag jata hai ("Advance applied" hara, phir "Remaining payable"). Advance bill se bara ho to baqi advance agle bill ke liye mehfooz rehta hai.
+- **Customer dhoondhna**: customer ke dropdown ke saath **Search** button hai (New Customer se pehle). Us window mein naam, mobile number ya customer ID likhein; list likhte hi chhot jati hai. Jo customer chahiye us par double-click ya Enter karein.
+- **Neeche ka khulasa** (sale screen ke neeche): bayein taraf **Previous Balance** (purana baqaya), **Current Amount** (is bill ki raqam, discount ke baad) aur **Net Balance** (dono ka jorr). Daayein taraf Sub Total, Discount, GRAND TOTAL, **Paid Amount** (jo us ne diya) aur **Remaining Balance** (Net Balance minus Paid Amount = customer ka ab ka baqaya; laal = wo dene hain, hara = Advance). Previous Balance customer chunte hi nazar aata hai. Walk-in ke liye kuch nahi.
+- **Zyada raqam di** (bill 280, diye 300, purana baqaya nahi): Paid Amount mein 300 likhein. Remaining Balance "20.00 (Advance)" hara dikhata hai; neeche likha hota hai ke yeh 20 agle bill ke liye Advance ban gaye.
+  - agar customer ka purana baqaya hai to extra pehle us baqaye se kat jata hai, aur note mein likha aata hai.
+  - baqaya nahi to extra us ka **Advance** ban jata hai.
+- **Agla bill**: Advance khud lag jata hai ("Advance applied" hara, phir "Payable after advance"). Advance bill se bara ho to baqi advance agle bill ke liye mehfooz rehta hai.
 - Bill cancel ya edit karein to us bill ka advance ka asar khud wapas ho jata hai.
 - Reports: Outstanding aur All Customer Balance mein **Due** (laal) aur **Advance** (hara) alag column; total = Due − Advance (Net). Customer Transactions mein har line par likha hota hai: New Sale, Payment at sale, Customer Advance Created, Advance Applied, Payment Received…; balance "… Due" ya "… Advance".
 - Walk-in pehle jaisa: sirf poori payment, koi advance nahi.

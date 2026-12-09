@@ -356,21 +356,99 @@ def test_sale_invoice_shows_outstanding_advance_and_extra(db, qapp):
     dlg._add_product(masters.search_products(db, "USB Cable")[0])
     dlg.customer.setCurrentIndex(dlg.customer.findData(ahmed))
     qapp.processEvents()
-    assert "Customer Advance" in dlg.cust_info.text() and "20.00" in dlg.cust_info.text()
+    # previous balance is in the bottom summary, not at the top
+    assert dlg.cust_info.text() == ""
+    assert dlg.prev_val.text() == "20.00 (Advance)" and dlg.cur_val.text() == "280.00"
+    assert dlg.net_val.text() == "260.00"                        # Net = Previous + Current
     assert dlg.applied_lbl.isVisible() and dlg.applied_lbl.text() == "20.00" and dlg.payable_lbl.text() == "260.00"
-    dlg.paid.setValue(300)                                       # 40 extra -> advance
+    dlg.paid.setValue(300)                                       # 40 more than the bill: 40 advance for later
     qapp.processEvents()
-    assert dlg.balance_name.text() == "Extra Received" and "40.00 Customer Advance" in dlg.balance_lbl.text()
+    assert dlg.remaining_lbl.text() == "40.00 (Advance)"        # Total Balance 260 - Paid 300 = -40
+    assert "40.00 is kept as Customer Advance" in dlg.remaining_note.text()
     _shot(dlg, "sale_invoice_advance")
     dlg.customer.setCurrentIndex(dlg.customer.findData(owes))   # changing the customer updates at once
     dlg.paid.setValue(0)
     qapp.processEvents()
-    assert "Previous Outstanding" in dlg.cust_info.text() and "500.00" in dlg.cust_info.text()
-    assert not dlg.applied_lbl.isVisible() and dlg.balance_lbl.text() == "280.00"
+    assert dlg.prev_val.text() == "500.00" and dlg.net_val.text() == "780.00"
+    assert not dlg.applied_lbl.isVisible() and dlg.remaining_lbl.text() == "780.00"   # nothing paid: all still owed
+    dlg.paid.setValue(500)                                      # partial: 280 left
+    qapp.processEvents()
+    assert dlg.remaining_lbl.text() == "280.00" and not dlg.remaining_note.isVisible()
+    dlg.paid.setValue(1000)                                     # 220 extra: clears the 500 old due first
+    qapp.processEvents()
+    assert dlg.remaining_lbl.text() == "220.00 (Advance)"
+    assert "500.00 of the extra cleared the old balance" in dlg.remaining_note.text()
+    dlg.paid.setValue(780)                                      # exactly the total balance
+    qapp.processEvents()
+    assert dlg.remaining_lbl.text() == "0.00"
     walkin = db.scalar("SELECT id FROM parties WHERE is_walkin=1")
     dlg.customer.setCurrentIndex(dlg.customer.findData(walkin))
     qapp.processEvents()
-    assert "Outstanding" not in dlg.cust_info.text() and not dlg.applied_lbl.isVisible()
+    assert dlg.cust_info.text() == "Cash sale - full payment" and not dlg.applied_lbl.isVisible()
+    assert dlg.prev_val.text() == "0.00" and dlg.net_val.text() == dlg.cur_val.text()
     dlg._force_close = True
     dlg.close()
     assert payments.customer_position(db.conn, ahmed)["advance"] == 20
+
+
+def test_customer_search_button_filters_by_name_mobile_and_id(db, qapp):
+    from app.ui import sale_invoice as SI
+    from app.ui.customer_picker import CustomerPickerDialog
+    from app.services import trading
+    p = masters.add_product(db, "Charger", 500, purchase_price=200, opening_stock=50, category="Accessories")
+    ahmed = masters.add_party(db, "customer", "Ahmed Khan", "0300-1234567")
+    bilal = masters.add_party(db, "customer", "Bilal Traders", "03219998877")
+    masters.add_party(db, "customer", "Zara Store", "0345000111")
+    trading.create_invoice(db, bilal, [{"product_id": p, "qty": 1, "price": 500}], paid=0)     # Bilal owes 500
+    dlg = SI.SaleInvoiceDialog(db)
+    dlg.show()
+    qapp.processEvents()
+    search_btn = _button(dlg, "Search")
+    new_btn = _button(dlg, "New Customer")
+    assert search_btn is not None and search_btn.geometry().right() < new_btn.geometry().left()
+    picker = CustomerPickerDialog(db, dlg)
+    picker.show()
+    qapp.processEvents()
+
+    def visible_ids():
+        return [picker.table.item(r, 0).data(Qt.UserRole) for r in range(picker.table.rowCount())
+                if not picker.table.isRowHidden(r)]
+
+    assert len(visible_ids()) == picker.table.rowCount() >= 3   # the whole list is there at first
+    picker.search.setText("bila")                               # by name, while typing
+    qapp.processEvents()
+    assert visible_ids() == [bilal]
+    assert picker.table.item(picker.table.currentRow(), 0).data(Qt.UserRole) == bilal
+    picker.search.setText("0300 1234")                          # by mobile number, digits only
+    qapp.processEvents()
+    assert visible_ids() == [ahmed]
+    picker.search.setText(str(bilal))                           # by customer ID (digits also match mobile numbers)
+    qapp.processEvents()
+    assert bilal in visible_ids()
+    picker.search.setText("zzz-no-match")
+    qapp.processEvents()
+    assert visible_ids() == []
+    picker.search.setText("ahmed")
+    qapp.processEvents()
+    picker._pick_current()                                      # Enter picks the highlighted customer
+    assert picker.chosen == ahmed
+    dlg.customer.setCurrentIndex(max(dlg.customer.findData(picker.chosen), 0))
+    qapp.processEvents()
+    assert dlg._party_id() == ahmed and dlg.customer.currentText().startswith("Ahmed Khan")
+    dlg._force_close = True
+    dlg.close()
+
+
+def test_customer_picker_handles_thousands_of_customers(db, qapp):
+    from app.ui.customer_picker import CustomerPickerDialog
+    for i in range(3000):
+        masters.add_party(db, "customer", f"Customer Name{i:04d}", f"0300{i:07d}")
+    picker = CustomerPickerDialog(db)
+    picker.show()
+    qapp.processEvents()
+    assert picker.table.rowCount() >= 3000
+    picker.search.setText("name2999")
+    qapp.processEvents()
+    visible = [r for r in range(picker.table.rowCount()) if not picker.table.isRowHidden(r)]
+    assert len(visible) == 1 and picker.table.item(visible[0], 1).text() == "Customer Name2999"
+    picker.close()

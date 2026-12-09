@@ -29,6 +29,23 @@ def _spin(maximum=1e9):
     return s
 
 
+BALANCE_BOX = "background: #ECFEFF; border: 1px solid #A5D6D6; border-radius: 3px; padding: 2px 8px;"
+
+
+def _show_balance(label, value, bold=False):
+    """A customer balance: red = he owes (Due), green = the shop holds his money (Advance), plain = nil."""
+    value = round(value, 2)
+    if value > 0.004:
+        text, color = money(value), DUE_RED
+    elif value < -0.004:
+        text, color = f"{money(-value)} (Advance)", ADVANCE_GREEN
+    else:
+        text, color = money(0), "#111827"
+    label.setText(text)
+    size = "font-size: 16px; font-weight: 800;" if bold else "font-weight: 700;"
+    label.setStyleSheet(f"{BALANCE_BOX} {size} color: {color};")
+
+
 _OPEN_NUMBERS = set()        # invoice numbers held by the invoice windows that are open right now
 
 
@@ -113,6 +130,11 @@ class SaleInvoiceDialog(EnterSafeDialog):
         self.customer.setMinimumWidth(240)
         self.customer.setInsertPolicy(QComboBox.NoInsert)
         row.addWidget(self.customer, 1)
+        search_c = QPushButton("Search")         # browse / search every saved customer (name, mobile, ID)
+        search_c.setObjectName("secondary")
+        search_c.setToolTip("Find a saved customer by name, mobile number or customer ID")
+        search_c.clicked.connect(self._search_customer)
+        row.addWidget(search_c)
         new_c = QPushButton("New Customer")
         new_c.setObjectName("secondary")
         new_c.clicked.connect(self._new_customer)
@@ -186,6 +208,21 @@ class SaleInvoiceDialog(EnterSafeDialog):
         left.addStretch()
         bottom.addLayout(left, 3)
 
+        # bottom summary: left = previous balance, current amount, net balance (reference layout);
+        # right = bill totals, paid amount and the remaining balance of the customer after this bill
+        summary = QHBoxLayout()
+        summary.setSpacing(14)
+        bal = QGridLayout()
+        bal.setVerticalSpacing(4)
+        self.prev_val = QLabel("0.00")
+        self.cur_val = QLabel("0.00")
+        self.net_val = QLabel("0.00")
+        for i, (text, w) in enumerate((("Previous Balance", self.prev_val), ("Current Amount", self.cur_val),
+                                       ("Net Balance", self.net_val))):
+            bal.addWidget(QLabel(text), i, 0)
+            bal.addWidget(w, i, 1, Qt.AlignRight)
+        summary.addLayout(bal, 1)
+
         totals = QGridLayout()
         totals.setVerticalSpacing(3)
         self.subtotal_lbl = QLabel("0.00")
@@ -195,24 +232,28 @@ class SaleInvoiceDialog(EnterSafeDialog):
         self.total_lbl.setStyleSheet("font-size: 22px; font-weight: 800; color: #2563EB;")
         self.paid = _spin()
         self.paid.valueChanged.connect(self._paid_edited)
-        self.balance_lbl = QLabel("0.00")
-        self.balance_lbl.setStyleSheet("font-weight: 700; font-size: 14px;")
-        # customer advance used on this bill, and what is left to pay
+        self.remaining_lbl = QLabel("0.00")
+        self.remaining_note = QLabel("")
+        self.remaining_note.setStyleSheet("font-size: 12px; color: #4B5563;")
+        self.remaining_note.setWordWrap(True)
+        self.remaining_note.hide()
+        # customer advance used on this bill, and what is left of the bill after it
         self.applied_lbl = QLabel("0.00")
         self.applied_lbl.setStyleSheet(f"font-weight: 700; color: {ADVANCE_GREEN};")
         self.payable_lbl = QLabel("0.00")
         self.payable_lbl.setStyleSheet("font-weight: 700; font-size: 14px;")
-        self.balance_name = QLabel("Balance (credit)")
         self._row_names = {}
-        for i, (text, w) in enumerate((("Sub Total", self.subtotal_lbl), ("Discount", self.disc),
-                                       ("GRAND TOTAL", self.total_lbl), ("Advance applied", self.applied_lbl),
-                                       ("Remaining payable", self.payable_lbl), ("Paid now", self.paid),
-                                       (self.balance_name, self.balance_lbl))):
-            name = text if isinstance(text, QLabel) else QLabel(text)
+        rows = (("Sub Total", self.subtotal_lbl), ("Discount", self.disc), ("GRAND TOTAL", self.total_lbl),
+                ("Advance applied", self.applied_lbl), ("Payable after advance", self.payable_lbl),
+                ("Paid Amount", self.paid), ("Remaining Balance", self.remaining_lbl))
+        for i, (text, w) in enumerate(rows):
+            name = QLabel(text)
             self._row_names[w] = name
             totals.addWidget(name, i, 0)
             totals.addWidget(w, i, 1, Qt.AlignRight)
-        bottom.addLayout(totals, 2)
+        totals.addWidget(self.remaining_note, len(rows), 0, 1, 2, Qt.AlignRight)
+        summary.addLayout(totals, 1)
+        bottom.addLayout(summary, 3)
         root.addLayout(bottom)
 
         # ---- buttons ----
@@ -284,14 +325,7 @@ class SaleInvoiceDialog(EnterSafeDialog):
     def _customer_changed(self, *_):
         pid = self._party_id()
         if pid and not self._is_walkin():
-            b = self._balance_before()
-            if b > 0.004:
-                self.cust_info.setText(f"Previous Outstanding: <b style='color:{DUE_RED}'>Rs. {money(b)}</b>")
-            elif b < -0.004:
-                self.cust_info.setText(f"Customer Advance: <b style='color:{ADVANCE_GREEN}'>Rs. {money(-b)}</b>"
-                                       " (used on this bill by itself)")
-            else:
-                self.cust_info.setText("Previous Outstanding: Rs. 0.00")
+            self.cust_info.setText("")                   # the previous balance is shown in the summary below
         else:
             self.cust_info.setText("Cash sale - full payment" if pid else "")
         self._recalc()
@@ -300,6 +334,12 @@ class SaleInvoiceDialog(EnterSafeDialog):
         form = PartyForm(self.db, "customer", parent=self)
         if form.exec():
             self._load_customers(select_id=form.saved_id)
+
+    def _search_customer(self):
+        from .customer_picker import CustomerPickerDialog
+        dlg = CustomerPickerDialog(self.db, self)
+        if dlg.exec() and dlg.chosen:
+            self.customer.setCurrentIndex(max(self.customer.findData(dlg.chosen), 0))   # fires _customer_changed
 
     # ================= products / lines =================
     def _search_products(self, text):
@@ -463,30 +503,27 @@ class SaleInvoiceDialog(EnterSafeDialog):
             self.paid.setValue(max(total, 0))
             self._loading = False
         from ..services.payments import sale_split
-        walkin = self._is_walkin()
-        sp = sale_split(self._balance_before(), total, self.paid.value())
+        before = self._balance_before()                  # previous balance (+ due, - advance), without this bill
+        sp = sale_split(before, total, self.paid.value())
         show_adv = sp["advance_applied"] > 0.004
         for w in (self.applied_lbl, self.payable_lbl):
             w.setVisible(show_adv)
             self._row_names[w].setVisible(show_adv)
         self.applied_lbl.setText(money(sp["advance_applied"]))
         self.payable_lbl.setText(money(sp["payable"]))
-        if walkin or sp["extra"] <= 0.004:
-            self.balance_name.setText("Balance (credit)")
-            self.balance_name.setStyleSheet("")
-            self.balance_lbl.setStyleSheet(f"font-weight: 700; font-size: 14px; color: "
-                                           f"{DUE_RED if sp['bill_due'] > 0.004 else '#111827'};")
-            self.balance_lbl.setText(money(total - self.paid.value()) if walkin else money(sp["bill_due"]))
-        else:                                             # paid more than the bill
-            parts = []
-            if sp["to_old_due"] > 0.004:
-                parts.append(f"{money(sp['to_old_due'])} to old balance")
-            if sp["new_advance"] > 0.004:
-                parts.append(f"{money(sp['new_advance'])} Customer Advance")
-            self.balance_name.setText("Extra Received")
-            self.balance_name.setStyleSheet(f"color: {ADVANCE_GREEN}; font-weight: 700;")
-            self.balance_lbl.setStyleSheet(f"font-weight: 700; font-size: 14px; color: {ADVANCE_GREEN};")
-            self.balance_lbl.setText(money(sp["extra"]) + "  (" + ", ".join(parts) + ")")
+        # Previous Balance, Current Amount, Net Balance (= Total Balance = Previous + Current)
+        _show_balance(self.prev_val, before)
+        self.cur_val.setText(money(total))
+        _show_balance(self.net_val, round(before + total, 2))
+        # Remaining Balance = Total Balance - Paid Amount = the customer's balance after this bill
+        _show_balance(self.remaining_lbl, sp["balance_after"], bold=True)
+        notes = []
+        if sp["to_old_due"] > 0.004:
+            notes.append(f"{money(sp['to_old_due'])} of the extra cleared the old balance")
+        if sp["new_advance"] > 0.004:
+            notes.append(f"{money(sp['new_advance'])} is kept as Customer Advance for the next bill")
+        self.remaining_note.setText("; ".join(notes))
+        self.remaining_note.setVisible(bool(notes))
         profit = d.profit()
         self.profit_lbl.setVisible(self.show_profit.isChecked())
         self.profit_lbl.setText(("Profit: " if profit >= 0 else "Loss: ") + money(abs(profit)))
