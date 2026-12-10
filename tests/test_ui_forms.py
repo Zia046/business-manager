@@ -373,7 +373,8 @@ def test_sale_invoice_shows_outstanding_advance_and_extra(db, qapp):
     assert not dlg.applied_lbl.isVisible() and dlg.remaining_lbl.text() == "780.00"   # nothing paid: all still owed
     dlg.paid.setValue(500)                                      # partial: 280 left
     qapp.processEvents()
-    assert dlg.remaining_lbl.text() == "280.00" and not dlg.remaining_note.isVisible()
+    assert dlg.remaining_lbl.text() == "280.00"                 # 500 paid on 280 bill: the 220 extra clears old dues
+    assert "220.00 of the extra cleared the old balance" in dlg.remaining_note.text()
     dlg.paid.setValue(1000)                                     # 220 extra: clears the 500 old due first
     qapp.processEvents()
     assert dlg.remaining_lbl.text() == "220.00 (Advance)"
