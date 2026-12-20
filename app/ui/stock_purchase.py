@@ -44,6 +44,9 @@ class StockPurchaseDialog(EnterSafeDialog):
         row.addWidget(self.supplier)
         pick = QPushButton("Select from List")
         pick.setObjectName("secondary")
+        pick.setProperty("role", "pick_supplier")          # the product row below has a button with the same label
+        pick.setAutoDefault(False)
+        pick.setFocusPolicy(Qt.NoFocus)
         pick.clicked.connect(self._pick_supplier)
         row.addWidget(pick)
         b = QPushButton("New Supplier")

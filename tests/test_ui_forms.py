@@ -245,7 +245,13 @@ def test_stock_purchase_select_from_list_and_headings(db, qapp, monkeypatch):
     dlg = SP.StockPurchaseDialog(db)
     dlg.show()
     qapp.processEvents()
-    lst, newp = _button(dlg, "Select from List"), _button(dlg, "+ New Product")
+    lst = [b for b in dlg.findChildren(QtWidgets.QPushButton)
+           if b.text() == "Select from List" and b.property("role") != "pick_supplier"][0]     # the product one
+    newp = _button(dlg, "+ New Product")
+    sup_btn = [b for b in dlg.findChildren(QtWidgets.QPushButton) if b.property("role") == "pick_supplier"][0]
+    sup_new = _button(dlg, "New Supplier")
+    srow = [l for l in dlg.findChildren(QtWidgets.QHBoxLayout) if l.indexOf(sup_btn) >= 0][0]
+    assert srow.indexOf(sup_btn) == srow.indexOf(sup_new) - 1          # "Select from List" sits right before "New Supplier"
     lay = [l for l in dlg.findChildren(QtWidgets.QHBoxLayout) if l.indexOf(lst) >= 0][0]
     assert lay.indexOf(lst) == lay.indexOf(newp) - 1 and lay.indexOf(dlg.search) < lay.indexOf(lst)
     _check_fits_window(dlg)
