@@ -158,10 +158,22 @@ def invoice_detail(db, invoice_id):
     party = db.one("SELECT * FROM parties WHERE id=?", (inv["party_id"],))
     from .common import customer_balance
     closing = customer_balance(db.conn, party["id"]) if not party["is_walkin"] else 0.0
+    previous = 0.0
+    if not party["is_walkin"]:
+        # Balance the customer had BEFORE this bill: opening + every ledger row dated earlier (or the same day and
+        # posted earlier). This bill's own rows and later bills are left out, so nothing is counted twice.
+        own = db.scalar("SELECT MIN(id) FROM ledger WHERE ref_type='invoice' AND ref_id=?", (invoice_id,))
+        own = own if own is not None else 10 ** 12
+        previous = (party["opening_balance"] or 0) + (db.scalar(
+            "SELECT COALESCE(SUM(debit-credit),0) FROM ledger WHERE party_id=? "
+            "AND NOT (ref_type='invoice' AND ref_id=?) AND (substr(date,1,10)<? OR (substr(date,1,10)=? AND id<?))",
+            (party["id"], invoice_id, inv["date"][:10], inv["date"][:10], own)) or 0)
     return {"invoice": inv, "items": items, "party": party,
             "company": db.one("SELECT * FROM company WHERE id=1"),
             "balance_due": r2(max(inv["total"] - inv["paid"], 0)),
             "extra_paid": r2(max(inv["paid"] - inv["total"], 0)),
+            "previous_balance": r2(previous),
+            "total_outstanding": r2(previous + inv["total"] - inv["paid"]),
             "account_balance": r2(closing)}
 
 

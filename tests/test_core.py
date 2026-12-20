@@ -3010,3 +3010,66 @@ def test_android_customer_advance_matches_windows(shop, java_phone):
     ph.out("sync")
     assert payments.customer_position(db.conn, cust)["advance"] == 50
     assert ph.out("dashboard")["receivable"] == reports.dashboard(db)["receivable"] == -50
+
+
+# ---------- previous outstanding + new unpaid bill (combined balance) ----------
+@pytest.fixture
+def owing(env):
+    _, db = env
+    cust = masters.add_party(db, "customer", "Bilal", opening_balance=2800)
+    prod = masters.add_product(db, "Cable", sale_price=1500, purchase_price=0, tags="#x", category="Other",
+                               opening_stock=100)
+    return db, cust, prod
+
+
+def _inv(db, cust, prod, paid, price=1500):
+    return trading.create_invoice(db, cust, [{"product_id": prod, "qty": 1, "price": price}], paid=paid)
+
+
+@pytest.mark.parametrize("paid,expected", [(0, 4300), (500, 3800), (4300, 0)])
+def test_previous_plus_new_bill_minus_payment(owing, paid, expected):
+    db, cust, prod = owing
+    inv = _inv(db, cust, prod, paid)
+    assert customer_balance(db.conn, cust) == expected
+    rep = {r["name"]: r["balance"] for r in reports.outstanding(db)["customers"]}
+    assert rep.get("Bilal", 0) == expected
+    d = reports.invoice_detail(db, inv)
+    assert d["previous_balance"] == 2800 and d["total_outstanding"] == expected     # no double count
+
+
+def test_consecutive_unpaid_bills_and_partial_payments(owing):
+    db, cust, prod = owing
+    i1 = _inv(db, cust, prod, 0)
+    i2 = _inv(db, cust, prod, 0)
+    assert customer_balance(db.conn, cust) == 5800
+    assert reports.invoice_detail(db, i1)["previous_balance"] == 2800
+    assert reports.invoice_detail(db, i2)["previous_balance"] == 4300     # i1's own 1500 is now "previous"
+    assert reports.invoice_detail(db, i2)["total_outstanding"] == 5800
+    payments.receive_from_customer(db, cust, 1000)
+    payments.receive_from_customer(db, cust, 800)
+    assert customer_balance(db.conn, cust) == 4000
+
+
+def test_edit_and_cancel_do_not_duplicate_outstanding(owing):
+    db, cust, prod = owing
+    inv = _inv(db, cust, prod, 0)
+    trading.edit_invoice(db, inv, cust, [{"product_id": prod, "qty": 2, "price": 1500}], paid=500)
+    assert customer_balance(db.conn, cust) == 2800 + 3000 - 500
+    d = reports.invoice_detail(db, inv)
+    assert d["previous_balance"] == 2800 and d["total_outstanding"] == 5300
+    trading.cancel_invoice(db, inv)
+    assert customer_balance(db.conn, cust) == 2800
+
+
+def test_supplier_pick_list_search_and_no_duplicates(env):
+    _, db = env
+    a = masters.add_party(db, "supplier", "Alpha Traders", phone="0300111", address="Lahore")
+    b = masters.add_party(db, "supplier", "Beta Mobiles", phone="0321999")
+    masters.add_party(db, "customer", "Ali")
+    before = len(masters.pick_parties(db, "supplier"))
+    assert before == 2 and {r["id"] for r in masters.pick_parties(db, "supplier")} == {a, b}
+    assert [r["id"] for r in masters.pick_parties(db, "supplier", "beta")] == [b]
+    assert [r["id"] for r in masters.pick_parties(db, "supplier", "0300")] == [a]
+    assert [r["id"] for r in masters.pick_parties(db, "supplier", "lahore")] == [a]
+    assert masters.pick_parties(db, "supplier", "zzz") == []
+    assert len(masters.pick_parties(db, "supplier")) == before          # choosing never creates a record

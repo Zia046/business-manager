@@ -10,7 +10,7 @@ from ..services.common import BusinessError, supplier_balance
 from .enter_safe import EnterSafeDialog
 from .imei_dialogs import ask_purchase_imeis
 from .parties import PartyForm
-from .party_picker import combo_party_id, make_party_combo
+from .party_picker import PartyListDialog, combo_party_id, make_party_combo
 from .printing import print_purchase
 from .product_picker import ProductPickerDialog
 from .products import ProductForm
@@ -42,6 +42,10 @@ class StockPurchaseDialog(EnterSafeDialog):
         self.supplier = make_party_combo(self.db, "supplier")
         self.supplier.currentIndexChanged.connect(self._supplier_changed)
         row.addWidget(self.supplier)
+        pick = QPushButton("Select from List")
+        pick.setObjectName("secondary")
+        pick.clicked.connect(self._pick_supplier)
+        row.addWidget(pick)
         b = QPushButton("New Supplier")
         b.setObjectName("secondary")
         b.clicked.connect(self._new_supplier)
@@ -134,6 +138,14 @@ class StockPurchaseDialog(EnterSafeDialog):
     def _supplier_changed(self, *_):
         pid = combo_party_id(self.supplier)
         self.sup_info.setText(f"We owe: {money(supplier_balance(self.db.conn, pid))}" if pid else "")
+
+    def _pick_supplier(self):
+        dlg = PartyListDialog(self.db, "supplier", parent=self)
+        if dlg.exec() and dlg.selected_id:
+            i = self.supplier.findData(dlg.selected_id)      # the existing supplier id: nothing is created
+            if i >= 0:
+                self.supplier.setCurrentIndex(i)
+            self._supplier_changed()
 
     def _new_supplier(self):
         f = PartyForm(self.db, "supplier", parent=self)

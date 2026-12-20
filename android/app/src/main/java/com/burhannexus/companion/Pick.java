@@ -70,6 +70,12 @@ public final class Pick {
         });
     }
 
+    /** Purchase price shown to the user: the last purchase rate if the computer sent it, else the average cost. */
+    static double buyPrice(Map<String, Object> p) {
+        double v = Json.num(p.get("purchase_price"));
+        return v > 0 ? v : Json.num(p.get("avg_cost"));
+    }
+
     static void product(Activity a, Chosen done) {
         Engine e = Local.engine(a);
         List<String> keys = new ArrayList<>(), labels = new ArrayList<>();
@@ -80,8 +86,9 @@ public final class Pick {
             keys.add(en.getKey());
             rows.add(p);
             String bc = Json.txt(p.get("barcode"));
-            labels.add(Json.txt(p.get("name")) + "   [" + qty(Json.num(p.get("qty"))) + "]   " + Ui.money(Json.num(p.get("sale_price")))
-                    + (bc.isEmpty() ? "" : "   #" + bc));
+            labels.add(Json.txt(p.get("name")) + "\nStock " + qty(Json.num(p.get("qty"))) + "  ·  Purchase "
+                    + Ui.money(buyPrice(p)) + "  ·  Sale " + Ui.money(Json.num(p.get("sale_price")))
+                    + (bc.isEmpty() ? "" : "  #" + bc));
         }
         list(a, "Select product", keys, labels, rows, null, null, done);
     }

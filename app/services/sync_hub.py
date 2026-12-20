@@ -202,12 +202,13 @@ def records(db, kind, ids=None) -> dict:
     if kind == "product":
         from .reports import stock_position
         qty = {r["id"]: r["qty"] for r in stock_position(db)["rows"]}
-        rows = db.query("SELECT id, name, category, brand, barcode, unit, sale_price, avg_cost, low_stock_level, "
+        rows = db.query("SELECT id, name, category, brand, barcode, unit, sale_price, avg_cost, last_purchase_price, low_stock_level, "
                         "track_serial, imei_mode, mobile_type, ram_gb, storage_gb, condition, active FROM products"
                         + where("id"))
         for r in rows:
             r["qty"] = r2(qty.get(r["id"], 0))
             r["avg_cost"] = r2(r["avg_cost"])
+            r["purchase_price"] = r2(r.pop("last_purchase_price") or 0)
         return {r["id"]: r for r in rows}
     if kind == "serial":
         rows = db.query("SELECT id, product_id, serial, imei2, status, invoice_id FROM serials" + where("id"))

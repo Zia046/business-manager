@@ -1,6 +1,7 @@
 """Searchable customer/supplier drop-down shared by several windows."""
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QComboBox, QCompleter
+from PySide6.QtWidgets import (QComboBox, QCompleter, QDialog, QDialogButtonBox, QLabel, QLineEdit, QListWidget,
+                               QListWidgetItem, QVBoxLayout)
 
 from ..services import masters
 
@@ -33,3 +34,49 @@ def combo_party_id(combo):
         i = combo.findText(combo.currentText(), Qt.MatchFixedString)
         pid = combo.itemData(i) if i >= 0 else None
     return pid
+
+
+class PartyListDialog(QDialog):
+    """'Select from List': every saved customer/supplier, searchable by name, phone or address.
+    Returns the existing record's id in .selected_id (nothing is created here)."""
+
+    def __init__(self, db, kind, parent=None):
+        super().__init__(parent)
+        self.db, self.kind, self.selected_id = db, kind, None
+        self.setWindowTitle("Select " + kind.capitalize())
+        self.resize(460, 480)
+        lay = QVBoxLayout(self)
+        self.search = QLineEdit()
+        self.search.setPlaceholderText("Search by name, phone or address...")
+        self.search.textChanged.connect(self._fill)
+        lay.addWidget(self.search)
+        self.list = QListWidget()
+        self.list.itemDoubleClicked.connect(lambda *_: self._accept())
+        lay.addWidget(self.list, 1)
+        self.count = QLabel()
+        lay.addWidget(self.count)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.accepted.connect(self._accept)
+        bb.rejected.connect(self.reject)
+        lay.addWidget(bb)
+        self._fill()
+        self.search.setFocus()
+
+    def _fill(self, *_):
+        self.list.clear()
+        rows = masters.pick_parties(self.db, self.kind, self.search.text())
+        for r in rows:
+            extra = "   " + r["phone"] if r["phone"] else ""
+            it = QListWidgetItem(f"{r['name']}{extra}")
+            it.setData(Qt.UserRole, r["id"])
+            self.list.addItem(it)
+        self.count.setText(f"{len(rows)} found")
+        if rows:
+            self.list.setCurrentRow(0)
+
+    def _accept(self):
+        it = self.list.currentItem()
+        if it is None:
+            return
+        self.selected_id = it.data(Qt.UserRole)
+        self.accept()

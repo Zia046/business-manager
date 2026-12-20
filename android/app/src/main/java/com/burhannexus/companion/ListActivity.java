@@ -209,8 +209,8 @@ public class ListActivity extends BaseActivity {
         top.addView(Ui.text(this, Pick.qty(qty) + " " + Json.txt(p.get("unit")).replace("null", ""), 15,
                 qty <= Json.num(p.get("low_stock_level")) ? Ui.RED : Ui.GREEN, true));
         c.addView(top);
-        c.addView(Ui.text(this, spec(p) + "Sale " + Ui.money(Json.num(p.get("sale_price"))) + " · Cost "
-                + Ui.money(Json.num(p.get("avg_cost"))), 12, Ui.MUTED, false));
+        c.addView(Ui.text(this, spec(p) + "Purchase " + Ui.money(Pick.buyPrice(p)) + " · Sale "
+                + Ui.money(Json.num(p.get("sale_price"))), 12, Ui.MUTED, false));
         return c;
     }
 

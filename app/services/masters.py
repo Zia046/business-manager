@@ -49,6 +49,15 @@ def search_parties(db, kind, text=""):
                     (kind, like, like, text.strip()))
 
 
+def pick_parties(db, kind, text=""):
+    """All active parties of one kind for a 'Select from List' dialog: search by name, phone, address or ID."""
+    t = text.strip()
+    like = f"%{t}%"
+    return db.query("SELECT * FROM parties WHERE kind=? AND active=1 AND is_walkin=0 AND "
+                    "(?='' OR name LIKE ? OR phone LIKE ? OR COALESCE(address,'') LIKE ? OR CAST(id AS TEXT)=?) "
+                    "ORDER BY name COLLATE NOCASE", (kind, t, like, like, like, t))
+
+
 # ---------- products ----------
 MOBILE_CATEGORY = "Mobile Phone"
 

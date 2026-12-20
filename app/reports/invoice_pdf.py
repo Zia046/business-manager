@@ -185,6 +185,10 @@ def build_invoice_pdf(db, invoice_id: int, out_path, size: str = "A4") -> str:
     if inv["discount"]:
         t.append(["Discount", "- " + _m(inv["discount"])])
     t += [["GRAND TOTAL", _m(inv["total"])], ["Paid", _m(inv["paid"])], ["Balance Due", _m(d["balance_due"])]]
+    if not party["is_walkin"] and "previous_balance" in d:
+        pb, to = d["previous_balance"], d["total_outstanding"]
+        t.insert(len(t) - 3, ["Previous Balance", _m(pb) if pb >= 0 else _m(-pb) + " (Advance)"])
+        t.append(["Total Outstanding", _m(to) if to >= 0 else _m(-to) + " (Advance)"])
     if d.get("extra_paid"):                    # paid more than the bill: kept in the customer's account
         t.append(["Extra received", _m(d["extra_paid"])])
     if not party["is_walkin"]:

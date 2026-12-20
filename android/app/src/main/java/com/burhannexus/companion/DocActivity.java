@@ -227,7 +227,8 @@ public class DocActivity extends BaseActivity {
             for (Map<String, Object> l : lines) {
                 if (key.equals(l.get("key"))) { l.put("qty", Json.num(l.get("qty")) + 1); showLines(); return; }
             }
-            lines.add(Json.of("key", key, "name", p.get("name"), "qty", 1.0, "price", price, "discount", 0.0));
+            lines.add(Json.of("key", key, "name", p.get("name"), "qty", 1.0, "price", price, "discount", 0.0,
+                    "buy", Pick.buyPrice(p), "stock", Json.num(p.get("qty"))));
             showLines();
             return;
         }
@@ -297,9 +298,27 @@ public class DocActivity extends BaseActivity {
                 for (Object s : Json.list(l.get("serials"))) sb.append(sb.length() > 0 ? ", " : "").append(Json.list(s).get(0));
                 card.addView(Ui.text(this, "IMEI " + sb, 12, Ui.MUTED, false));
             }
+            if (customerSide && l.get("buy") != null) {
+                card.addView(Ui.text(this, "Purchase " + Ui.money(Json.num(l.get("buy")))
+                        + "  ·  Stock " + Pick.qty(Json.num(l.get("stock"))), 12, Ui.MUTED, false));
+            }
             LinearLayout nums = Ui.row(this);
             boolean fixedQty = l.get("serial") != null || l.get("serials") != null;
+            if (!fixedQty) {                                   // quantity  -  [qty]  +
+                Button minus = Ui.outlineButton(this, "−");
+                minus.setOnClickListener(v -> {
+                    double q = Json.num(l.get("qty")) - 1;
+                    if (q < 1) { Ui.toast(this, "Quantity cannot be less than 1. Use Remove to delete the line."); return; }
+                    l.put("qty", q); showLines();
+                });
+                nums.addView(minus, new LinearLayout.LayoutParams(Ui.dp(this, 48), ViewGroup.LayoutParams.WRAP_CONTENT));
+            }
             nums.addView(numBox(l, "qty", "Qty", !fixedQty), cell());
+            if (!fixedQty) {
+                Button plus = Ui.outlineButton(this, "+");
+                plus.setOnClickListener(v -> { l.put("qty", Json.num(l.get("qty")) + 1); showLines(); });
+                nums.addView(plus, new LinearLayout.LayoutParams(Ui.dp(this, 48), ViewGroup.LayoutParams.WRAP_CONTENT));
+            }
             nums.addView(Ui.gap(this, 8));
             nums.addView(numBox(l, "price", "Price", true), cell());
             if ("sale".equals(kind)) {
