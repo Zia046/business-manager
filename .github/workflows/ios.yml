@@ -1,0 +1,45 @@
+name: Build iOS Companion app
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: ["ios/**", ".github/workflows/ios.yml"]
+  push:
+    branches: [main]
+    paths: ["ios/**", ".github/workflows/ios.yml"]
+
+jobs:
+  ios:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Test pairing and sync against the real computer code
+        run: |
+          pip install -r requirements.txt
+          python ios/Tests/fake_pc.py > fake_pc.log 2>&1 &
+          for i in $(seq 30); do grep -q ready fake_pc.log && break; sleep 1; done
+          cat fake_pc.log
+          swiftc -parse-as-library ios/Sources/Core.swift ios/Tests/interop.swift -o interop
+          ./interop
+
+      - name: Build the app (unsigned)
+        run: |
+          brew install xcodegen
+          cd ios
+          xcodegen
+          xcodebuild -project BurhanNexusCompanion.xcodeproj -scheme BurhanNexusCompanion \
+            -configuration Release -sdk iphoneos -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO build
+          mkdir Payload
+          cp -R build/Build/Products/Release-iphoneos/BurhanNexusCompanion.app Payload/
+          zip -qr BurhanNexusCompanion-unsigned.ipa Payload
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BurhanNexusCompanion-ios-unsigned
+          path: ios/BurhanNexusCompanion-unsigned.ipa

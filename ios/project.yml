@@ -1,0 +1,26 @@
+# The Xcode project is generated from this file with XcodeGen:  cd ios && xcodegen
+name: BurhanNexusCompanion
+options:
+  bundleIdPrefix: com.burhannexus
+targets:
+  BurhanNexusCompanion:
+    type: application
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources: [Sources]
+    info:
+      path: Info.plist
+      properties:
+        CFBundleDisplayName: BN Companion
+        CFBundleShortVersionString: "1.0"
+        CFBundleVersion: "1"
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        NSLocalNetworkUsageDescription: Finds and syncs with your Business Manager computer on this Wi-Fi.
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.burhannexus.companion
+        TARGETED_DEVICE_FAMILY: "1"
+        SWIFT_VERSION: "5.0"
